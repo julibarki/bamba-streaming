@@ -1,0 +1,354 @@
+From a2ae17f502e664669efd9227823b84f496b8f867 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 23:35:00 +0000
+Subject: [PATCH] feat(finanzas): logo de sponsor con el mismo recortador de la
+ foto de perfil
+
+- Subir, cambiar o quitar el logo desde el formulario del sponsor
+- El recortador tiene un modo logo: la imagen entra completa, fondo blanco y recorte cuadrado
+- Reglas: sponsors aceptan logoUrl (hasta 500 KB, igual que las fotos de perfil), con test; v215
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0185UQBnsRmVc1PK5YDazNES
+---
+ firestore.rules                       |  3 +-
+ public/sw.js                          |  2 +-
+ rules-tests/firestore.rules.test.ts   |  9 +++++
+ src/App.tsx                           | 18 ++++++++--
+ src/components/ImageCropperModal.tsx  | 29 +++++++++++++----
+ src/components/views/AppModals.tsx    | 47 +++++++++++++++++++++++++--
+ src/components/views/FinancesView.tsx |  2 +-
+ src/services/dataService.ts           |  1 +
+ src/types.ts                          |  3 +-
+ 9 files changed, 99 insertions(+), 15 deletions(-)
+
+diff --git a/firestore.rules b/firestore.rules
+index 3caca42..0829d85 100644
+--- a/firestore.rules
++++ b/firestore.rules
+@@ -820,8 +820,9 @@ service cloud.firestore {
+       return hasOnlyAllowedFields([
+           'id', 'name', 'contactName', 'phone', 'email', 'type', 'amount',
+           'status', 'pntMentionsPerShow', 'notes', 'createdAt', 'updatedAt', 'updatedBy',
+-          'currency', 'amountUsd', 'fxRate', 'fxRateDate'
++          'currency', 'amountUsd', 'fxRate', 'fxRateDate', 'logoUrl'
+         ]) &&
++        isValidOptionalString('logoUrl', 0, 500000) &&
+         (!('currency' in data) || data.currency in ['ARS', 'USD']) &&
+         (!('amountUsd' in data) || (data.amountUsd is number && data.amountUsd >= 0 && data.amountUsd <= 1000000000)) &&
+         (!('fxRate' in data) || (data.fxRate is number && data.fxRate > 0 && data.fxRate <= 1000000)) &&
+diff --git a/public/sw.js b/public/sw.js
+index 9ed4d35..860f216 100644
+--- a/public/sw.js
++++ b/public/sw.js
+@@ -1,5 +1,5 @@
+ // Bamba Streaming - Official Service Worker for Web Push & PWA Notifications
+-const CACHE_NAME = 'bamba-sw-v214';
++const CACHE_NAME = 'bamba-sw-v215';
+ 
+ // Esperamos confirmación explícita del usuario (SKIP_WAITING) antes de activar
+ // una nueva versión cuando ya hay un SW activo controlando la app.
+diff --git a/rules-tests/firestore.rules.test.ts b/rules-tests/firestore.rules.test.ts
+index cc473a0..98c21de 100644
+--- a/rules-tests/firestore.rules.test.ts
++++ b/rules-tests/firestore.rules.test.ts
+@@ -179,6 +179,15 @@ describe('sponsors', () => {
+     );
+   });
+ 
++  it('el admin puede guardar el logo del sponsor (y no uno gigante)', async () => {
++    await assertSucceeds(
++      setDoc(doc(ctx('admin'), 'sponsors', 'sp-logo'), { ...sponsor, id: 'sp-logo', logoUrl: 'data:image/jpeg;base64,' + 'A'.repeat(40000) })
++    );
++    await assertFails(
++      setDoc(doc(ctx('admin'), 'sponsors', 'sp-logo2'), { ...sponsor, id: 'sp-logo2', logoUrl: 'A'.repeat(500001) })
++    );
++  });
++
+   it('rechaza monedas o cotizaciones inválidas', async () => {
+     await assertFails(setDoc(doc(ctx('admin'), 'sponsors', 'sp-eur'), { ...sponsor, id: 'sp-eur', currency: 'EUR' }));
+     await assertFails(setDoc(doc(ctx('admin'), 'sponsors', 'sp-bad'), { ...sponsor, id: 'sp-bad', currency: 'USD', amountUsd: 500, fxRate: 0 }));
+diff --git a/src/App.tsx b/src/App.tsx
+index ee5a9ff..e3d35c9 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -1324,6 +1324,7 @@ export function App() {
+   const [spType, setSpType] = useState<SponsorType>('fixed');
+   const [spAmount, setSpAmount] = useState('');
+   const [spCurrency, setSpCurrency] = useState<'ARS' | 'USD'>('ARS');
++  const [spLogo, setSpLogo] = useState('');
+   const [bnaQuote, setBnaQuote] = useState<BnaDollarQuote | null>(null);
+   const refreshBnaQuote = useCallback(async (fresh = false) => {
+     const q = await fetchBnaDollar({ fresh });
+@@ -1380,6 +1381,8 @@ export function App() {
+   const [customPhotoUrl, setCustomPhotoUrl] = useState('');
+   const [savingPhoto, setSavingPhoto] = useState(false);
+   const [cropperRawImage, setCropperRawImage] = useState<string>('');
++  // El recortador de fotos se usa para la foto de perfil y para el logo de los sponsors.
++  const [cropperTarget, setCropperTarget] = useState<'avatar' | 'sponsorLogo'>('avatar');
+   const [showAvatarCropper, setShowAvatarCropper] = useState<boolean>(false);
+ 
+   // Biometrics & Security Layers State
+@@ -4899,7 +4902,7 @@ export function App() {
+     setShowPhotoModal(true);
+   };
+ 
+-  const handleAvatarFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
++  const handleAvatarFileUpload = (e: React.ChangeEvent<HTMLInputElement>, target: 'avatar' | 'sponsorLogo' = 'avatar') => {
+     const file = e.target.files?.[0];
+     if (!file) return;
+     if (!file.type.startsWith('image/')) {
+@@ -4914,6 +4917,7 @@ export function App() {
+     reader.onload = (event) => {
+       const rawSrc = event.target?.result as string;
+       if (rawSrc) {
++        setCropperTarget(target);
+         setCropperRawImage(rawSrc);
+         setShowAvatarCropper(true);
+       }
+@@ -4922,7 +4926,14 @@ export function App() {
+     e.target.value = '';
+   };
+ 
++  const handleSponsorLogoFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => handleAvatarFileUpload(e, 'sponsorLogo');
++
+   const handleAvatarCropComplete = (croppedBase64: string) => {
++    if (cropperTarget === 'sponsorLogo') {
++      setSpLogo(croppedBase64);
++      showToast('✂️ Logo recortado');
++      return;
++    }
+     setPhotoPreview(croppedBase64);
+     setCustomPhotoUrl('');
+     showToast('✂️ Foto recortada y encuadrada');
+@@ -5533,6 +5544,7 @@ export function App() {
+       setSpAmount(String(sp.currency === 'USD' ? sp.amountUsd ?? '' : sp.amount));
+       setSpContact(sp.contactName || '');
+       setSpMentions(String(sp.pntMentionsPerShow || 1));
++      setSpLogo(sp.logoUrl || BAMBA_SPONSOR_LOGOS[sp.id] || '');
+     } else {
+       setEditingSponsor(null);
+       setSpName('');
+@@ -5541,6 +5553,7 @@ export function App() {
+       setSpAmount('');
+       setSpContact('');
+       setSpMentions('2');
++      setSpLogo('');
+     }
+     refreshBnaQuote().catch(() => {});
+     setShowSponsorModal(true);
+@@ -5586,6 +5599,7 @@ export function App() {
+       type: spType,
+       amount: arsAmount,
+       ...usdFields,
++      logoUrl: spLogo,
+       status: editingSponsor?.status || 'active',
+       pntMentionsPerShow: Math.max(0, Number(spMentions) || 0),
+       notes: editingSponsor?.notes || '',
+@@ -10170,7 +10184,7 @@ export function App() {
+          ========================================================= */}
+       {hasAnyInlineModalOpen && (
+         <Suspense fallback={null}>
+-          <AppModals ctx={{ BAMBA_PRESET_AVATARS, EXPENSE_CATEGORIES, ImageCropperModal, ModuleLoadingSkeleton, StudioTableLayout, activeTeam, allAppUsers, attConfirmedIds, attDate, attPresentIds, attTitle, autoSyncGoogleCal, biometricAvailable, biometricDevice, broadcastActionView, broadcastBody, broadcastSelectedUser, broadcastTarget, broadcastTitle, broadcastType, browserPermission, bulkSheetValues, calculateDurationStr, cardCls, clipModalTab, clipSaveError, clips, conductorAbsences, conductorExpenseForm, confirmDelete, copyAlias, cropperRawImage, currentUser, customPhotoUrl, darkMode, declineEpisodeId, declineMemberId, declineReason, directoryGuests, editingClip, editingEpisode, editingFixedExpenseId, editingPaymentTx, editingPerson, editingSponsor, editingTargetUser, effectiveRole, episodes, executeConfirmedDelete, expAmount, expCategory, expConcept, expDate, expIsReimbursement, expPaymentMonth, expPersonId, expReceiptName, expReceiptUrl, expStatus, fixedExpAmount, fixedExpCategory, fixedExpName, formatRelativeTime, getMemberAvatar, getMemberStatsForMonth, handleAutoBuildVodDescription, handleAvatarCropComplete, handleAvatarFileUpload, handleBiometricUnlock, handleClearAllNotifications, handleClearDeclineReason, handleConfirmPaymentWithReceipt, handleDeleteClip, handleDeleteScheduleEpisode, handleGeneratePostLiveTitles, handleGenerateWithVidIQ, handleMarkAllNotificationsAsRead, handleMarkNotificationAsRead, handlePreApproveUser, handleReceiptFileSelect, handleRegisterBiometrics, handleRemoveBiometrics, handleRemoveNotification, handleSaveAttendance, handleSaveClip, handleSaveDeclineReason, handleSaveExpense, handleSaveFixedExpenseConfig, handleSaveMonthlySheet, handleSavePerson, handleSavePersonalData, handleSaveProfilePhoto, handleSaveQuickPlani, handleSaveScheduleEpisode, handleSaveSponsor, handleSendBroadcastAnnouncement, handleShareEpisode, handleSubmitConductorExpense, handleTimestampBlur, handleTimestampChange, handleToggleConductorConfirmation, isGeneratingVidIQ, isInvertedClipRange, isSavingClip, isSavingQuickPlani, isSendingBroadcast, isSubmittingPreApprove, isSuperAdmin, isSuperAdminOrProduction, isVerifyingBiometric, linkedMember, metaTokenInput, monthTuesdays, mutedBox, navigateTo, notificationFilter, notifications, openScheduleModal, pAlias, pAmount, pName, pPayType, pRole, payAccrualMonth, payAmount, payDate, payIncludeReimbursements, payNotes, payReceiptName, payReceiptUrl, payReference, payingMember, personalDataForm, photoPreview, preApproveEmail, preApproveMemberId, preApproveName, preApproveRole, previousMonth, quickConductorPlaniUrl, quickPlaniEpisode, quickPlaniUrl, savingAttendance, savingConductorExpense, savingEpisode, savingExpense, savingPayment, savingPerson, savingPersonalData, savingPhoto, savingSponsor, scheduleIsReadOnly, scheduleModalTab, securityPrefs, selectedMonth, setAttConfirmedIds, setAttDate, setAttPresentIds, setAttTitle, setAutoSyncGoogleCal, setBroadcastActionView, setBroadcastBody, setBroadcastSelectedUser, setBroadcastTarget, setBroadcastTitle, setBroadcastType, setBrowserPermission, setBulkSheetValues, setClipModalTab, setClipSaveError, setConductorExpenseForm, setConfirmDelete, setCropperRawImage, setCustomPhotoUrl, setDeclineReason, setEditingClip, setEditingEpisode, setEditingFixedExpenseId, setEditingPaymentTx, setEditingTargetUser, setExpAmount, setExpCategory, setExpConcept, setExpDate, setExpIsReimbursement, setExpPaymentMonth, setExpPersonId, setExpStatus, setFixedExpAmount, setFixedExpCategory, setFixedExpName, setIsAppLocked, setMetaTokenInput, setNotificationFilter, setPAlias, setPAmount, setPName, setPPayType, setPRole, setPayAccrualMonth, setPayAmount, setPayDate, setPayIncludeReimbursements, setPayNotes, setPayReceiptName, setPayReceiptStoragePath, setPayReceiptUrl, setPayReference, setPayingMember, setPersonalDataForm, setPhotoPreview, setPreApproveEmail, setPreApproveMemberId, setPreApproveName, setPreApproveRole, setQuickConductorPlaniUrl, setQuickPlaniUrl, setScheduleIsReadOnly, setScheduleModalTab, setSecurityPrefs, setShowApiConfigInSheet, setShowAttendanceModal, setShowAvatarCropper, setShowBroadcastModal, setShowClipModal, setShowConductorExpenseModal, setShowDeclineModal, setShowExpenseModal, setShowFixedExpenseForm, setShowMonthlySheetModal, setShowNotificationDrawer, setShowPersonModal, setShowPersonalDataModal, setShowPhotoModal, setShowPreApproveModal, setShowQuickPlaniModal, setShowScheduleModal, setShowSecurityModal, setShowSponsorModal, setSpAmount, setSpName, setSpType, setTiktokTokenInput, setViewingReceiptTx, showApiConfigInSheet, showAttendanceModal, showAvatarCropper, showBroadcastModal, showClipModal, showConductorExpenseModal, showDeclineModal, showExpenseModal, showFixedExpenseForm, showMonthlySheetModal, showNotificationDrawer, showPersonModal, showPersonalDataModal, showPhotoModal, showPreApproveModal, showQuickPlaniModal, showScheduleModal, showSecurityModal, showSponsorModal, showToast, social, spAmount, spName, spType, spCurrency, setSpCurrency, bnaQuote, sponsors, subText, team, tiktokTokenInput, todayStr, transactions, unreadNotificationsCount, uploadingReceipt, vidiqBalance, vidiqTitleSuggestions, viewingReceiptTx }} />
++          <AppModals ctx={{ BAMBA_PRESET_AVATARS, EXPENSE_CATEGORIES, ImageCropperModal, ModuleLoadingSkeleton, StudioTableLayout, activeTeam, allAppUsers, attConfirmedIds, attDate, attPresentIds, attTitle, autoSyncGoogleCal, biometricAvailable, biometricDevice, broadcastActionView, broadcastBody, broadcastSelectedUser, broadcastTarget, broadcastTitle, broadcastType, browserPermission, bulkSheetValues, calculateDurationStr, cardCls, clipModalTab, clipSaveError, clips, conductorAbsences, conductorExpenseForm, confirmDelete, copyAlias, cropperRawImage, currentUser, customPhotoUrl, darkMode, declineEpisodeId, declineMemberId, declineReason, directoryGuests, editingClip, editingEpisode, editingFixedExpenseId, editingPaymentTx, editingPerson, editingSponsor, editingTargetUser, effectiveRole, episodes, executeConfirmedDelete, expAmount, expCategory, expConcept, expDate, expIsReimbursement, expPaymentMonth, expPersonId, expReceiptName, expReceiptUrl, expStatus, fixedExpAmount, fixedExpCategory, fixedExpName, formatRelativeTime, getMemberAvatar, getMemberStatsForMonth, handleAutoBuildVodDescription, handleAvatarCropComplete, handleAvatarFileUpload, handleBiometricUnlock, handleClearAllNotifications, handleClearDeclineReason, handleConfirmPaymentWithReceipt, handleDeleteClip, handleDeleteScheduleEpisode, handleGeneratePostLiveTitles, handleGenerateWithVidIQ, handleMarkAllNotificationsAsRead, handleMarkNotificationAsRead, handlePreApproveUser, handleReceiptFileSelect, handleRegisterBiometrics, handleRemoveBiometrics, handleRemoveNotification, handleSaveAttendance, handleSaveClip, handleSaveDeclineReason, handleSaveExpense, handleSaveFixedExpenseConfig, handleSaveMonthlySheet, handleSavePerson, handleSavePersonalData, handleSaveProfilePhoto, handleSaveQuickPlani, handleSaveScheduleEpisode, handleSaveSponsor, handleSendBroadcastAnnouncement, handleShareEpisode, handleSubmitConductorExpense, handleTimestampBlur, handleTimestampChange, handleToggleConductorConfirmation, isGeneratingVidIQ, isInvertedClipRange, isSavingClip, isSavingQuickPlani, isSendingBroadcast, isSubmittingPreApprove, isSuperAdmin, isSuperAdminOrProduction, isVerifyingBiometric, linkedMember, metaTokenInput, monthTuesdays, mutedBox, navigateTo, notificationFilter, notifications, openScheduleModal, pAlias, pAmount, pName, pPayType, pRole, payAccrualMonth, payAmount, payDate, payIncludeReimbursements, payNotes, payReceiptName, payReceiptUrl, payReference, payingMember, personalDataForm, photoPreview, preApproveEmail, preApproveMemberId, preApproveName, preApproveRole, previousMonth, quickConductorPlaniUrl, quickPlaniEpisode, quickPlaniUrl, savingAttendance, savingConductorExpense, savingEpisode, savingExpense, savingPayment, savingPerson, savingPersonalData, savingPhoto, savingSponsor, scheduleIsReadOnly, scheduleModalTab, securityPrefs, selectedMonth, setAttConfirmedIds, setAttDate, setAttPresentIds, setAttTitle, setAutoSyncGoogleCal, setBroadcastActionView, setBroadcastBody, setBroadcastSelectedUser, setBroadcastTarget, setBroadcastTitle, setBroadcastType, setBrowserPermission, setBulkSheetValues, setClipModalTab, setClipSaveError, setConductorExpenseForm, setConfirmDelete, setCropperRawImage, setCustomPhotoUrl, setDeclineReason, setEditingClip, setEditingEpisode, setEditingFixedExpenseId, setEditingPaymentTx, setEditingTargetUser, setExpAmount, setExpCategory, setExpConcept, setExpDate, setExpIsReimbursement, setExpPaymentMonth, setExpPersonId, setExpStatus, setFixedExpAmount, setFixedExpCategory, setFixedExpName, setIsAppLocked, setMetaTokenInput, setNotificationFilter, setPAlias, setPAmount, setPName, setPPayType, setPRole, setPayAccrualMonth, setPayAmount, setPayDate, setPayIncludeReimbursements, setPayNotes, setPayReceiptName, setPayReceiptStoragePath, setPayReceiptUrl, setPayReference, setPayingMember, setPersonalDataForm, setPhotoPreview, setPreApproveEmail, setPreApproveMemberId, setPreApproveName, setPreApproveRole, setQuickConductorPlaniUrl, setQuickPlaniUrl, setScheduleIsReadOnly, setScheduleModalTab, setSecurityPrefs, setShowApiConfigInSheet, setShowAttendanceModal, setShowAvatarCropper, setShowBroadcastModal, setShowClipModal, setShowConductorExpenseModal, setShowDeclineModal, setShowExpenseModal, setShowFixedExpenseForm, setShowMonthlySheetModal, setShowNotificationDrawer, setShowPersonModal, setShowPersonalDataModal, setShowPhotoModal, setShowPreApproveModal, setShowQuickPlaniModal, setShowScheduleModal, setShowSecurityModal, setShowSponsorModal, setSpAmount, setSpName, setSpType, setTiktokTokenInput, setViewingReceiptTx, showApiConfigInSheet, showAttendanceModal, showAvatarCropper, showBroadcastModal, showClipModal, showConductorExpenseModal, showDeclineModal, showExpenseModal, showFixedExpenseForm, showMonthlySheetModal, showNotificationDrawer, showPersonModal, showPersonalDataModal, showPhotoModal, showPreApproveModal, showQuickPlaniModal, showScheduleModal, showSecurityModal, showSponsorModal, showToast, social, spAmount, spName, spType, spCurrency, setSpCurrency, bnaQuote, spLogo, setSpLogo, handleSponsorLogoFileUpload, cropperTarget, sponsors, subText, team, tiktokTokenInput, todayStr, transactions, unreadNotificationsCount, uploadingReceipt, vidiqBalance, vidiqTitleSuggestions, viewingReceiptTx }} />
+         </Suspense>
+       )}
+ 
+diff --git a/src/components/ImageCropperModal.tsx b/src/components/ImageCropperModal.tsx
+index 7d27de8..04751a2 100644
+--- a/src/components/ImageCropperModal.tsx
++++ b/src/components/ImageCropperModal.tsx
+@@ -9,6 +9,8 @@ export interface ImageCropperModalProps {
+   title?: string;
+   subtitle?: string;
+   outputSize?: number; // e.g. 320
++  /** 'logo': la imagen entra completa sobre fondo blanco, con recorte cuadrado (para logos de sponsors). */
++  variant?: 'avatar' | 'logo';
+ }
+ 
+ export const ImageCropperModal: React.FC<ImageCropperModalProps> = ({
+@@ -18,8 +20,10 @@ export const ImageCropperModal: React.FC<ImageCropperModalProps> = ({
+   onCropComplete,
+   title = 'Ajustar y Recortar Foto',
+   subtitle = 'Arrastrá para encuadrar y usá el zoom para centrar tu cara',
+-  outputSize = 320
++  outputSize = 320,
++  variant = 'avatar'
+ }) => {
++  const isLogo = variant === 'logo';
+   const [imageLoaded, setImageLoaded] = useState(false);
+   const [naturalSize, setNaturalSize] = useState({ width: 0, height: 0 });
+   const [zoom, setZoom] = useState(1.0); // 1.0 to 3.0
+@@ -60,16 +64,24 @@ export const ImageCropperModal: React.FC<ImageCropperModalProps> = ({
+   const effHeight = isRotated90 ? naturalSize.width : naturalSize.height;
+ 
+   // Base scale so image fills the crop box completely
++  // (en modo logo, la imagen entra completa con un margen)
+   const baseScale =
+     effWidth > 0 && effHeight > 0
+-      ? Math.max(CROP_BOX_SIZE / effWidth, CROP_BOX_SIZE / effHeight)
++      ? isLogo
++        ? Math.min(CROP_BOX_SIZE / effWidth, CROP_BOX_SIZE / effHeight) * 0.86
++        : Math.max(CROP_BOX_SIZE / effWidth, CROP_BOX_SIZE / effHeight)
+       : 1;
+ 
+   const currentScale = baseScale * zoom;
+ 
+   // Maximum pan boundaries so image never reveals black borders inside crop box
+-  const maxPanX = Math.max(0, (effWidth * currentScale - CROP_BOX_SIZE) / 2);
+-  const maxPanY = Math.max(0, (effHeight * currentScale - CROP_BOX_SIZE) / 2);
++  // (en modo logo se puede mover libremente dentro del cuadro)
++  const maxPanX = isLogo
++    ? Math.abs(effWidth * currentScale - CROP_BOX_SIZE) / 2
++    : Math.max(0, (effWidth * currentScale - CROP_BOX_SIZE) / 2);
++  const maxPanY = isLogo
++    ? Math.abs(effHeight * currentScale - CROP_BOX_SIZE) / 2
++    : Math.max(0, (effHeight * currentScale - CROP_BOX_SIZE) / 2);
+ 
+   const clampedPanX = Math.min(maxPanX, Math.max(-maxPanX, pan.x));
+   const clampedPanY = Math.min(maxPanY, Math.max(-maxPanY, pan.y));
+@@ -174,6 +186,9 @@ export const ImageCropperModal: React.FC<ImageCropperModalProps> = ({
+         return;
+       }
+ 
++      // Fondo blanco: los PNG con transparencia (logos) no quedan con fondo negro en el JPEG.
++      ctx.fillStyle = '#ffffff';
++      ctx.fillRect(0, 0, outputSize, outputSize);
+       ctx.imageSmoothingEnabled = true;
+       ctx.imageSmoothingQuality = 'high';
+ 
+@@ -250,7 +265,7 @@ export const ImageCropperModal: React.FC<ImageCropperModalProps> = ({
+             onPointerUp={handlePointerUp}
+             onPointerCancel={handlePointerUp}
+             onWheel={handleWheel}
+-            className="relative w-[260px] h-[260px] rounded-2xl overflow-hidden bg-slate-950 select-none cursor-grab active:cursor-grabbing border border-slate-800 touch-none"
++            className={`relative w-[260px] h-[260px] rounded-2xl overflow-hidden ${isLogo ? 'bg-white' : 'bg-slate-950'} select-none cursor-grab active:cursor-grabbing border border-slate-800 touch-none`}
+             style={{ touchAction: 'none' }}
+           >
+             {/* The Image being transformed */}
+@@ -274,8 +289,8 @@ export const ImageCropperModal: React.FC<ImageCropperModalProps> = ({
+             <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
+               {/* The circular cutout ring */}
+               <div
+-                className="w-[240px] h-[240px] rounded-full border-2 border-white/90 shadow-[0_0_0_9999px_rgba(15,23,42,0.78)] relative overflow-hidden"
+-                style={{ boxShadow: '0 0 0 9999px rgba(15, 23, 42, 0.78)' }}
++                className={`w-[240px] h-[240px] ${isLogo ? 'rounded-2xl' : 'rounded-full'} border-2 border-white/90 shadow-[0_0_0_9999px_rgba(15,23,42,0.78)] relative overflow-hidden`}
++                style={{ boxShadow: `0 0 0 9999px rgba(15, 23, 42, ${isLogo ? 0.35 : 0.78})` }}
+               >
+                 {/* Subtle Rule-of-thirds grid / Crosshair guides */}
+                 <div className="absolute inset-0 grid grid-cols-3 grid-rows-3 pointer-events-none opacity-25">
+diff --git a/src/components/views/AppModals.tsx b/src/components/views/AppModals.tsx
+index 44e7ed9..e4793ac 100644
+--- a/src/components/views/AppModals.tsx
++++ b/src/components/views/AppModals.tsx
+@@ -377,6 +377,10 @@ export const AppModals: React.FC<AppModalsProps> = ({ ctx }) => {
+     social,
+     spAmount,
+     spCurrency,
++    spLogo,
++    setSpLogo,
++    handleSponsorLogoFileUpload,
++    cropperTarget,
+     setSpCurrency,
+     bnaQuote,
+     spName,
+@@ -4451,6 +4455,40 @@ export const AppModals: React.FC<AppModalsProps> = ({ ctx }) => {
+             </h3>
+ 
+             <form onSubmit={handleSaveSponsor} className="space-y-3.5 mt-4">
++              <div className="flex items-center gap-3">
++                {spLogo ? (
++                  <img
++                    src={spLogo}
++                    alt="Logo del sponsor"
++                    className="w-14 h-14 rounded-2xl object-contain bg-white p-1 border border-slate-200 shrink-0"
++                  />
++                ) : (
++                  <div className="w-14 h-14 rounded-2xl bg-bamba-blue/10 text-bamba-blue dark:text-bamba-yellow flex items-center justify-center font-bold text-sm shrink-0">
++                    {(spName.trim() || 'Logo').slice(0, 2).toUpperCase()}
++                  </div>
++                )}
++                <div className="flex flex-wrap items-center gap-2">
++                  <label className="cursor-pointer inline-flex items-center px-3.5 py-2 rounded-full text-xs font-semibold bg-bamba-blue/10 text-bamba-blue dark:text-bamba-yellow hover:bg-bamba-blue/15">
++                    {spLogo ? 'Cambiar logo' : 'Subir logo'}
++                    <input
++                      type="file"
++                      accept="image/*"
++                      className="hidden"
++                      onChange={handleSponsorLogoFileUpload}
++                    />
++                  </label>
++                  {spLogo && (
++                    <button
++                      type="button"
++                      onClick={() => setSpLogo('')}
++                      className={`px-3 py-2 rounded-full text-xs font-semibold ${subText} hover:text-rose-600`}
++                    >
++                      Quitar
++                    </button>
++                  )}
++                </div>
++              </div>
++
+               <div>
+                 <label className={`block text-xs font-medium ${subText} mb-1`}>Marca o donante *</label>
+                 <input
+@@ -5184,8 +5222,13 @@ export const AppModals: React.FC<AppModalsProps> = ({ ctx }) => {
+             imageSrc={cropperRawImage}
+             onClose={() => setShowAvatarCropper(false)}
+             onCropComplete={handleAvatarCropComplete}
+-            title="Ajustar y Recortar Foto de Perfil"
+-            subtitle="Arrastrá para encuadrar y usá el zoom para centrar tu cara"
++            variant={cropperTarget === 'sponsorLogo' ? 'logo' : 'avatar'}
++            title={cropperTarget === 'sponsorLogo' ? 'Ajustar logo del sponsor' : 'Ajustar y Recortar Foto de Perfil'}
++            subtitle={
++              cropperTarget === 'sponsorLogo'
++                ? 'Arrastrá para encuadrar y usá el zoom para que el logo entre completo'
++                : 'Arrastrá para encuadrar y usá el zoom para centrar tu cara'
++            }
+           />
+         </Suspense>
+       )}
+diff --git a/src/components/views/FinancesView.tsx b/src/components/views/FinancesView.tsx
+index 1c6113f..e8ab066 100644
+--- a/src/components/views/FinancesView.tsx
++++ b/src/components/views/FinancesView.tsx
+@@ -203,7 +203,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ ctx }) => {
+                   isPaid,
+                   historicalTotal: sponsorHistoryTxs.reduce((acc, t) => acc + t.amount, 0),
+                   historicalCount: sponsorHistoryTxs.length,
+-                  logoUrl: BAMBA_SPONSOR_LOGOS[sp.id]
++                  logoUrl: sp.logoUrl || BAMBA_SPONSOR_LOGOS[sp.id]
+                 };
+               });
+ 
+diff --git a/src/services/dataService.ts b/src/services/dataService.ts
+index f68a013..1095caf 100644
+--- a/src/services/dataService.ts
++++ b/src/services/dataService.ts
+@@ -915,6 +915,7 @@ export async function upsertSponsor(sponsor: Sponsor): Promise<void> {
+     pntMentionsPerShow: Number(sponsor.pntMentionsPerShow) || 0,
+     notes: (sponsor.notes || '').trim(),
+     currency: sponsor.currency === 'USD' ? 'USD' : 'ARS',
++    logoUrl: (sponsor.logoUrl || '').trim(),
+     createdAt: existingCreatedAt || sponsor.createdAt || new Date().toISOString(),
+     updatedAt: new Date().toISOString()
+   };
+diff --git a/src/types.ts b/src/types.ts
+index 3504c7b..ab73cc4 100644
+--- a/src/types.ts
++++ b/src/types.ts
+@@ -136,8 +136,9 @@ export interface Sponsor {
+   amount: number;             // En ARS (si el sponsor es en USD: estimado con el último dólar BNA)
+   currency?: 'ARS' | 'USD';   // Moneda acordada (por defecto ARS)
+   amountUsd?: number;         // Monto acordado en dólares, si currency === 'USD'
+-  fxRate?: number;            // Dólar BNA (venta) usado para estimar `amount`
++  fxRate?: number;            // Dólar BNA (compra) usado para estimar `amount`
+   fxRateDate?: string;        // Fecha (YYYY-MM-DD) de ese dólar
++  logoUrl?: string;           // Logo del sponsor (imagen recortada en base64 o link)
+   status: 'active' | 'pending' | 'paused';
+   pntMentionsPerShow: number; // Menciones o banners por programa
+   notes: string;
+-- 
+2.43.0
+
