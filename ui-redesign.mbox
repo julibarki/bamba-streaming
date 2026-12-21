@@ -1,0 +1,1023 @@
+From 00442813bc7e223e42ce189d1d1d10b5c5e79009 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 16:53:54 +0000
+Subject: [PATCH 1/3] =?UTF-8?q?feat(ui):=20propuesta=20de=20redise=C3=B1o?=
+ =?UTF-8?q?=20de=20Inicio,=20barra=20flotante=20y=20tarjetas?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0185UQBnsRmVc1PK5YDazNES
+---
+ src/App.tsx                       |  34 ++++----
+ src/components/views/HomeView.tsx | 139 ++++++++++++++++--------------
+ src/index.css                     |  37 ++++++++
+ 3 files changed, 126 insertions(+), 84 deletions(-)
+
+diff --git a/src/App.tsx b/src/App.tsx
+index af83c64..993d1f5 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -6136,10 +6136,12 @@ export function App() {
+     document.documentElement.classList.toggle('dark', darkMode);
+   }, [darkMode]);
+ 
+-  const bgMain = darkMode ? 'bg-[#0B1120] text-slate-100' : 'bg-[#F8FAFC] text-slate-900';
++  const bgMain = darkMode
++    ? 'bg-[#0B1120] bg-[radial-gradient(70%_35%_at_50%_-5%,rgba(45,80,150,0.28),transparent)] bg-no-repeat text-slate-100'
++    : 'bg-[#F4F6FB] bg-[radial-gradient(70%_35%_at_50%_-5%,rgba(45,80,150,0.12),transparent)] bg-no-repeat text-slate-900';
+   const cardCls = darkMode
+     ? 'bg-slate-900/90 border border-slate-800 text-slate-100'
+-    : 'bg-white border border-slate-200/80 text-slate-900 bamba-shadow-sm';
++    : 'bg-white border border-slate-200/60 text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_12px_32px_-20px_rgba(30,53,99,0.28)]';
+   const subText = darkMode ? 'text-slate-500 dark:text-slate-400' : 'text-slate-500';
+   const mutedBox = darkMode
+     ? 'bg-slate-950/60 border border-slate-800/80 text-slate-100'
+@@ -9011,9 +9013,9 @@ export function App() {
+       <header
+         className={`${activeView === 'copilot' || activeView === 'producer' ? 'hidden' : 'sticky top-0 z-30'} pt-[env(safe-area-inset-top,0px)] backdrop-blur-md border-b transition-colors ${
+           darkMode
+-            ? 'bg-slate-900/95 border-slate-800 text-white'
+-            : 'bg-white/95 border-slate-200/80 text-slate-900'
+-        }`}
++            ? 'bg-bamba-ink/75 border-white/5 text-white'
++            : 'bg-white/70 border-slate-200/50 text-slate-900'
++        } backdrop-blur-xl backdrop-saturate-150`}
+       >
+         <div className="max-w-[1600px] w-full mx-auto px-3 sm:px-5 h-14 sm:h-16 flex items-center justify-between gap-2 lg:gap-4">
+           {/* Logo y Marca Estática (Ancho fijo garantizado: 0 saltos de layout en mobile y desktop) */}
+@@ -9710,14 +9712,12 @@ export function App() {
+         aria-label="Navegación principal"
+         className={`${
+           activeView === 'copilot' || activeView === 'producer' ? 'hidden' : 'fixed bottom-0 inset-x-0 z-nav md:hidden'
+-        } border-t backdrop-blur-md transition-colors ${
+-          darkMode
+-            ? 'bg-slate-900/95 border-slate-800 text-slate-300'
+-            : 'bg-white/95 border-slate-200/90 text-slate-600'
+-        }`}
++        } px-3 pb-[max(0.625rem,env(safe-area-inset-bottom,0px))] pointer-events-none`}
+       >
+         <div
+-          className={`grid pt-1.5 pb-[max(0.4rem,env(safe-area-inset-bottom,0px))] px-1 ${
++          className={`pointer-events-auto grid gap-1 p-1.5 rounded-[1.75rem] border backdrop-blur-xl shadow-[0_18px_40px_-18px_rgba(10,15,29,0.55)] transition-colors ${
++            darkMode ? 'bg-slate-900/85 border-white/10 text-slate-300' : 'bg-white/85 border-slate-200/70 text-slate-600'
++          } ${
+             mobileTabs.length === 3
+               ? 'grid-cols-3'
+               : mobileTabs.length === 4
+@@ -9745,17 +9745,13 @@ export function App() {
+                     setShowMobileDrawer(false);
+                   }
+                 }}
+-                className={`bamba-tab-pill flex flex-col items-center justify-center py-0.5 text-xs font-semibold cursor-pointer select-none ${
++                className={`flex flex-col items-center justify-center gap-0.5 py-2 rounded-[1.25rem] text-[11px] font-bold cursor-pointer select-none transition-all duration-200 active:scale-95 ${
+                   isTabActive
+-                    ? 'text-bamba-blue dark:text-bamba-yellow'
++                    ? 'bg-bamba-blue text-white shadow-md shadow-bamba-blue/30 dark:bg-bamba-yellow dark:text-bamba-navy'
+                     : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                 }`}
+               >
+-                <div
+-                  className={`bamba-tab-pill relative px-2.5 py-0.5 rounded-full ${
+-                    isTabActive ? 'bg-bamba-blue/12 dark:bg-bamba-yellow/18' : ''
+-                  }`}
+-                >
++                <div className="relative">
+                   {tab.icon}
+                   {tab.badge && (
+                     <span className="absolute -top-1 -right-1 min-w-3.5 h-3.5 px-0.5 rounded-full bg-rose-500 text-white text-[11px] font-bold flex items-center justify-center">
+@@ -9763,7 +9759,7 @@ export function App() {
+                     </span>
+                   )}
+                 </div>
+-                <span className="truncate max-w-full px-0.5 mt-0.5 leading-tight">{tab.label}</span>
++                <span className="truncate max-w-full px-0.5 leading-tight">{tab.label}</span>
+               </button>
+             );
+           })}
+diff --git a/src/components/views/HomeView.tsx b/src/components/views/HomeView.tsx
+index f7dd443..9a30824 100644
+--- a/src/components/views/HomeView.tsx
++++ b/src/components/views/HomeView.tsx
+@@ -204,11 +204,10 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+                ======================================================= */}
+             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 pb-1">
+               <div>
+-                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+-                  <Radio className="w-3.5 h-3.5 text-rose-500 animate-pulse" />
+-                  <span>Estudio Central • Martes 20:30 hs</span>
++                <div className="text-xs font-bold uppercase tracking-[0.14em] text-bamba-blue/80 dark:text-bamba-yellow/90">
++                  {new Date().toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' })}
+                 </div>
+-                <h1 className="text-2xl sm:text-3xl font-black-bamba tracking-tight text-slate-900 dark:text-white mt-1">
++                <h1 className="text-[2rem] sm:text-4xl leading-tight font-black-bamba tracking-tight text-slate-900 dark:text-white mt-1">
+                   {getGreeting()}, {currentUser?.displayName?.split(' ')[0] || 'Equipo'} 👋
+                 </h1>
+               </div>
+@@ -405,14 +404,14 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+                 BLOQUE 1 (UNIVERSAL): HERO PRÓXIMA EMISIÓN EN VIVO (VIP STUDIO DESK)
+                 ======================================================= */}
+             <div
+-              className={`p-4 sm:p-6 rounded-3xl relative overflow-hidden space-y-4 border text-white shadow-2xl transition-all ${
++              className={`p-5 sm:p-7 rounded-[2rem] relative overflow-hidden space-y-5 border text-white shadow-2xl transition-all animate-rise ${
+                 isRestEvent
+                   ? 'bg-gradient-to-br from-[#091833] via-[#10264C] to-[#17366B] border-bamba-yellow/55 shadow-bamba-yellow/15'
+                   : isTodayLive
+                   ? 'bg-gradient-to-br from-slate-950 via-[#180B14] to-[#2B0E1E] border-rose-500/80 shadow-rose-500/20'
+                   : isTodayCoverage
+                   ? 'bg-gradient-to-br from-[#061317] via-[#0B2229] to-[#0E2F36] border-teal-500/70 shadow-teal-500/20'
+-                  : 'bg-gradient-to-br from-[#060B14] via-[#0B152A] to-[#11203F] border-slate-700/70 shadow-[#0F1E38]/40'
++                  : 'bg-[radial-gradient(120%_90%_at_100%_0%,#2D5096_0%,#16295A_38%,#0A0F1D_78%)] border-white/10 shadow-bamba-blue/30'
+               }`}
+             >
+               {/* Subtle Broadcast Carbon Dot-Grid & Studio Glow Mesh */}
+@@ -421,7 +420,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+               <div className="absolute -bottom-24 -left-24 w-80 h-80 rounded-full bg-bamba-blue/30 blur-3xl pointer-events-none animate-studio-breathe-reverse" />
+ 
+               {/* Top Row: Live/Upcoming Badge + Title + Topic + Essential Actions */}
+-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 relative z-10 pb-3 border-b border-white/10">
++              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 relative z-10 pb-5 border-b border-white/10">
+                 <div className="space-y-1 min-w-0">
+                   <div className="flex flex-wrap items-center gap-2">
+                     {!upcomingEpisode ? (
+@@ -481,25 +480,17 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+                         })()}
+                       </>
+                     ) : (
+-                      <>
+-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-bamba-yellow/20 border border-bamba-yellow/40 text-bamba-yellow text-xs font-bold tracking-wide shadow-sm">
+-                          <Radio className="w-3.5 h-3.5 text-bamba-yellow" />
+-                          <span>PRÓXIMO VIVO • {formatEpisodeDate(upcomingShowDate)} • {upcomingEpisode.startTime || '20:30'} hs</span>
++                      <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-[0.1em] text-bamba-yellow">
++                        <span className="relative flex w-2 h-2">
++                          <span className="absolute inset-0 rounded-full bg-bamba-yellow/70 animate-ping" />
++                          <span className="relative w-2 h-2 rounded-full bg-bamba-yellow" />
+                         </span>
+-                        {(() => {
+-                          const ticker = getShowCountdown(upcomingShowDate);
+-                          if (!ticker) return null;
+-                          return (
+-                            <span className={`px-2.5 py-0.5 rounded-full text-xs backdrop-blur-xs flex items-center gap-1 transition-all ${ticker.badgeCls}`}>
+-                              <span>{ticker.label}</span>
+-                            </span>
+-                          );
+-                        })()}
+-                      </>
++                        Próximo vivo · {formatEpisodeDate(upcomingShowDate)} · {upcomingEpisode.startTime || '20:30'}
++                      </span>
+                     )}
+                   </div>
+ 
+-                  <h2 className="text-xl sm:text-2xl font-black-bamba tracking-tight text-white truncate">
++                  <h2 className="text-[1.75rem] sm:text-4xl leading-[1.05] font-black-bamba tracking-tight text-white line-clamp-2 pt-1">
+                     {upcomingEpisode
+                       ? isRestEvent
+                         ? upcomingEpisode.title || 'Libre (sin programa)'
+@@ -520,6 +511,24 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+                       "{upcomingEpisode.topics}"
+                     </p>
+                   )}
++                  {upcomingEpisode && !isRestEvent && !isMeeting && !isCoverage && !isTodayLive && (() => {
++                    const ticker = getShowCountdown(upcomingShowDate);
++                    if (!ticker) return null;
++                    const m = ticker.label.match(/^(.*?)\s*\((.*)\)\s*$/);
++                    const big = m ? m[2] : ticker.label.replace(/^[^\p{L}\p{N}]+/u, '');
++                    const small = m ? m[1].replace(/^[^\p{L}\p{N}]+/u, '') : '';
++                    return (
++                      <div className="flex items-end gap-3 pt-3">
++                        <span className="text-4xl sm:text-5xl font-black tabular-nums tracking-tight text-white leading-none">
++                          {big}
++                        </span>
++                        <span className="text-xs font-semibold text-slate-300 leading-tight pb-1">
++                          para salir al aire
++                          {small && <span className="block text-bamba-yellow font-bold">{small}</span>}
++                        </span>
++                      </div>
++                    );
++                  })()}
+                   {isMeeting && !upcomingEpisode?.topics && upcomingEpisode?.notes && (
+                     <p className="text-xs text-slate-300 font-medium line-clamp-1">
+                       📋 <span className="text-amber-300 font-bold">Orden del Día:</span> "{upcomingEpisode.notes}"
+@@ -528,7 +537,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+                 </div>
+ 
+                 {/* Top Actions: Separación estricta Copiloto (Conductor) vs Chat (Productora) */}
+-                <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
++                <div className="grid grid-flow-col auto-cols-fr sm:flex items-stretch gap-2 shrink-0 w-full sm:w-auto sm:self-auto">
+                   {!isMeeting && !isCoverage && !isRestEvent &&
+                     (effectiveRole === 'conductor' ||
+                       effectiveRole === 'superadmin' ||
+@@ -536,11 +545,11 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+                     <button
+                       type="button"
+                       onClick={() => navigateTo('copilot')}
+-                      className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white text-xs font-black transition cursor-pointer shadow-sm flex items-center gap-1.5 active:scale-95"
++                      className="hero-action bg-gradient-to-br from-rose-500 to-red-600 text-white shadow-lg shadow-rose-900/40"
+                       title="Abrir Copiloto de Conducción en Vivo"
+                     >
+-                      <Radio className="w-3.5 h-3.5 text-white animate-pulse" />
+-                      <span>Copiloto al Aire</span>
++                      <Radio className="w-5 h-5" />
++                      <span>Copiloto</span>
+                     </button>
+                   )}
+ 
+@@ -548,11 +557,11 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+                     <button
+                       type="button"
+                       onClick={() => navigateTo('producer')}
+-                      className="px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-300 text-xs font-black transition cursor-pointer shadow-sm flex items-center gap-1.5 active:scale-95"
++                      className="hero-action bg-bamba-yellow text-bamba-navy shadow-lg shadow-black/20"
+                       title="Abrir Chat en Vivo con la Mesa (Productora)"
+                     >
+-                      <Headphones className="w-3.5 h-3.5 text-amber-400" />
+-                      <span>Chat con la Mesa</span>
++                      <Headphones className="w-5 h-5" />
++                      <span>Chat Mesa</span>
+                     </button>
+                   )}
+ 
+@@ -567,7 +576,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+                           'team'
+                         )
+                       }
+-                      className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold cursor-pointer transition flex items-center gap-1.5 active:scale-95"
++                      className="hero-action bg-white/10 hover:bg-white/15 ring-1 ring-inset ring-white/15 text-white"
+                       title={
+                         upcomingEpisode
+                           ? isMeeting
+@@ -578,7 +587,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+                           : 'Armar Mesa de Próxima Emisión'
+                       }
+                     >
+-                      <Edit3 className="w-3.5 h-3.5 text-bamba-yellow" />
++                      <Edit3 className="w-5 h-5 text-bamba-yellow" />
+                       <span>
+                         {upcomingEpisode
+                           ? isMeeting
+@@ -1118,7 +1127,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+                 ? 'grid-cols-2 sm:grid-cols-4'
+                 : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5';
+               return (
+-            <div className={`grid ${dockGridCls} gap-2.5`}>
++            <div className={`grid ${dockGridCls} gap-3 rise-stagger`}>
+               {/* 1. Planificación / La Plani / Minuta */}
+               <button
+                 type="button"
+@@ -1137,13 +1146,13 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+                     else navigateTo('schedule');
+                   }
+                 }}
+-                className={`p-3 sm:p-3.5 rounded-2xl ${cardCls} hover:border-bamba-blue dark:hover:border-bamba-yellow transition cursor-pointer text-left flex items-center gap-2.5 sm:gap-3 group shadow-xs btn-press`}
++                className={`p-4 rounded-[1.5rem] ${cardCls} hover:border-bamba-blue dark:hover:border-bamba-yellow transition cursor-pointer text-left flex flex-col items-start gap-3 group hover:-translate-y-0.5 hover:shadow-lg btn-press`}
+               >
+-                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
++                <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-400 to-blue-600 text-white shadow-md shadow-blue-500/30 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                   <FileText className="w-4 h-4 sm:w-5 sm:h-5" />
+                 </div>
+                 <div className="min-w-0">
+-                  <div className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
++                  <div className="text-sm font-extrabold text-slate-900 dark:text-white leading-tight">
+                     {isMeeting
+                       ? (upcomingEpisode?.conductorPlanningUrl || upcomingEpisode?.prodPlanningUrl ? 'Minuta ↗' : 'Minuta')
+                       : isCoverage
+@@ -1169,13 +1178,13 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+                 <button
+                   type="button"
+                   onClick={() => openNewClipModal(upcomingEpisode)}
+-                  className={`p-3 sm:p-3.5 rounded-2xl ${cardCls} hover:border-purple-500 transition cursor-pointer text-left flex items-center gap-2.5 sm:gap-3 group shadow-xs btn-press`}
++                  className={`p-4 rounded-[1.5rem] ${cardCls} hover:border-purple-500 transition cursor-pointer text-left flex flex-col items-start gap-3 group hover:-translate-y-0.5 hover:shadow-lg btn-press`}
+                 >
+-                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-purple-500/10 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
++                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-purple-400 to-purple-600 text-white shadow-md shadow-purple-500/30 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                     <Scissors className="w-4 h-4 sm:w-5 sm:h-5" />
+                   </div>
+                   <div className="min-w-0">
+-                    <div className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
++                    <div className="text-sm font-extrabold text-slate-900 dark:text-white leading-tight">
+                       Subir Clip
+                     </div>
+                     <div className={`text-xs ${subText} leading-tight mt-0.5`}>
+@@ -1194,13 +1203,13 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+                       'team'
+                     );
+                   }}
+-                  className={`p-3 sm:p-3.5 rounded-2xl ${cardCls} hover:border-emerald-500 transition cursor-pointer text-left flex items-center gap-2.5 sm:gap-3 group shadow-xs btn-press`}
++                  className={`p-4 rounded-[1.5rem] ${cardCls} hover:border-emerald-500 transition cursor-pointer text-left flex flex-col items-start gap-3 group hover:-translate-y-0.5 hover:shadow-lg btn-press`}
+                 >
+-                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
++                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-emerald-400 to-emerald-600 text-white shadow-md shadow-emerald-500/30 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                     <Users className="w-4 h-4 sm:w-5 sm:h-5" />
+                   </div>
+                   <div className="min-w-0">
+-                    <div className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
++                    <div className="text-sm font-extrabold text-slate-900 dark:text-white leading-tight">
+                       {isMeeting ? 'Convocados' : 'Mesa'}
+                     </div>
+                     <div className={`text-xs ${subText} leading-tight mt-0.5`}>
+@@ -1222,13 +1231,13 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+                     setBroadcastBody('');
+                     setShowBroadcastModal(true);
+                   }}
+-                  className={`p-3 sm:p-3.5 rounded-2xl ${cardCls} hover:border-amber-500 transition cursor-pointer text-left flex items-center gap-2.5 sm:gap-3 group shadow-xs btn-press`}
++                  className={`p-4 rounded-[1.5rem] ${cardCls} hover:border-amber-500 transition cursor-pointer text-left flex flex-col items-start gap-3 group hover:-translate-y-0.5 hover:shadow-lg btn-press`}
+                 >
+-                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
++                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-400 to-amber-600 text-white shadow-md shadow-amber-500/30 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                     <Megaphone className="w-4 h-4 sm:w-5 sm:h-5" />
+                   </div>
+                   <div className="min-w-0">
+-                    <div className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
++                    <div className="text-sm font-extrabold text-slate-900 dark:text-white leading-tight">
+                       Aviso Equipo
+                     </div>
+                     <div className={`text-xs ${subText} leading-tight mt-0.5`}>
+@@ -1240,13 +1249,13 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+                 <button
+                   type="button"
+                   onClick={() => navigateTo('conductor_portal')}
+-                  className={`p-3 sm:p-3.5 rounded-2xl ${cardCls} hover:border-amber-500 transition cursor-pointer text-left flex items-center gap-2.5 sm:gap-3 group shadow-xs btn-press`}
++                  className={`p-4 rounded-[1.5rem] ${cardCls} hover:border-amber-500 transition cursor-pointer text-left flex flex-col items-start gap-3 group hover:-translate-y-0.5 hover:shadow-lg btn-press`}
+                 >
+-                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
++                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-400 to-amber-600 text-white shadow-md shadow-amber-500/30 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                     <UserCheck className="w-4 h-4 sm:w-5 sm:h-5" />
+                   </div>
+                   <div className="min-w-0">
+-                    <div className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
++                    <div className="text-sm font-extrabold text-slate-900 dark:text-white leading-tight">
+                       Mi Perfil
+                     </div>
+                     <div className={`text-xs ${subText} leading-tight mt-0.5`}>
+@@ -1261,13 +1270,13 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+                 <button
+                   type="button"
+                   onClick={() => navigateTo('social')}
+-                  className={`p-3 sm:p-3.5 rounded-2xl ${cardCls} hover:border-purple-500 transition cursor-pointer text-left flex items-center gap-2.5 sm:gap-3 group shadow-xs btn-press`}
++                  className={`p-4 rounded-[1.5rem] ${cardCls} hover:border-purple-500 transition cursor-pointer text-left flex flex-col items-start gap-3 group hover:-translate-y-0.5 hover:shadow-lg btn-press`}
+                 >
+-                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-purple-500/10 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
++                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-purple-400 to-purple-600 text-white shadow-md shadow-purple-500/30 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                     <Film className="w-4 h-4 sm:w-5 sm:h-5" />
+                   </div>
+                   <div className="min-w-0">
+-                    <div className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
++                    <div className="text-sm font-extrabold text-slate-900 dark:text-white leading-tight">
+                       {effectiveRole === 'editor' ? 'Mesa Clips' : 'Clips & Redes'}
+                     </div>
+                     <div className={`text-xs ${subText} leading-tight mt-0.5`}>
+@@ -1288,13 +1297,13 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+                       openScheduleModal(upcomingShowDate, true);
+                     }
+                   }}
+-                  className={`p-3 sm:p-3.5 rounded-2xl ${cardCls} hover:border-bamba-yellow transition cursor-pointer text-left flex items-center gap-2.5 sm:gap-3 group shadow-xs btn-press`}
++                  className={`p-4 rounded-[1.5rem] ${cardCls} hover:border-bamba-yellow transition cursor-pointer text-left flex flex-col items-start gap-3 group hover:-translate-y-0.5 hover:shadow-lg btn-press`}
+                 >
+-                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
++                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-400 to-amber-600 text-white shadow-md shadow-amber-500/30 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                     <Radio className="w-4 h-4 sm:w-5 sm:h-5 text-bamba-yellow" />
+                   </div>
+                   <div className="min-w-0">
+-                    <div className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
++                    <div className="text-sm font-extrabold text-slate-900 dark:text-white leading-tight">
+                       Pautas
+                     </div>
+                     <div className={`text-xs ${subText} leading-tight mt-0.5`}>
+@@ -1306,13 +1315,13 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+                 <button
+                   type="button"
+                   onClick={() => navigateTo('social')}
+-                  className={`p-3 sm:p-3.5 rounded-2xl ${cardCls} hover:border-purple-500 transition cursor-pointer text-left flex items-center gap-2.5 sm:gap-3 group shadow-xs btn-press`}
++                  className={`p-4 rounded-[1.5rem] ${cardCls} hover:border-purple-500 transition cursor-pointer text-left flex flex-col items-start gap-3 group hover:-translate-y-0.5 hover:shadow-lg btn-press`}
+                 >
+-                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-purple-500/10 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
++                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-purple-400 to-purple-600 text-white shadow-md shadow-purple-500/30 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                     <Film className="w-4 h-4 sm:w-5 sm:h-5" />
+                   </div>
+                   <div className="min-w-0">
+-                    <div className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
++                    <div className="text-sm font-extrabold text-slate-900 dark:text-white leading-tight">
+                       Clips & Redes
+                     </div>
+                     <div className={`text-xs ${subText} leading-tight mt-0.5`}>
+@@ -1330,13 +1339,13 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+                     setScheduleSubTab('guests');
+                     navigateTo('schedule');
+                   }}
+-                  className={`p-3 sm:p-3.5 rounded-2xl ${cardCls} hover:border-bamba-yellow transition cursor-pointer text-left flex items-center gap-2.5 sm:gap-3 group shadow-xs btn-press`}
++                  className={`p-4 rounded-[1.5rem] ${cardCls} hover:border-bamba-yellow transition cursor-pointer text-left flex flex-col items-start gap-3 group hover:-translate-y-0.5 hover:shadow-lg btn-press`}
+                 >
+-                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
++                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-amber-400 to-amber-600 text-white shadow-md shadow-amber-500/30 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                     <Users className="w-4 h-4 sm:w-5 sm:h-5" />
+                   </div>
+                   <div className="min-w-0">
+-                    <div className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
++                    <div className="text-sm font-extrabold text-slate-900 dark:text-white leading-tight">
+                       Invitados
+                     </div>
+                     <div className={`text-xs ${subText} leading-tight mt-0.5`}>
+@@ -1348,13 +1357,13 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+                 <button
+                   type="button"
+                   onClick={() => navigateTo('team')}
+-                  className={`p-3 sm:p-3.5 rounded-2xl ${cardCls} hover:border-bamba-blue dark:hover:border-bamba-yellow transition cursor-pointer text-left flex items-center gap-2.5 sm:gap-3 group shadow-xs btn-press`}
++                  className={`p-4 rounded-[1.5rem] ${cardCls} hover:border-bamba-blue dark:hover:border-bamba-yellow transition cursor-pointer text-left flex flex-col items-start gap-3 group hover:-translate-y-0.5 hover:shadow-lg btn-press`}
+                 >
+-                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-bamba-blue/15 to-bamba-yellow/15 text-bamba-blue dark:text-bamba-yellow flex items-center justify-center shrink-0 group-hover:scale-105 transition">
++                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-bamba-blue to-bamba-night text-bamba-yellow shadow-md shadow-bamba-blue/30 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                     <Users className="w-4 h-4 sm:w-5 sm:h-5" />
+                   </div>
+                   <div className="min-w-0">
+-                    <div className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
++                    <div className="text-sm font-extrabold text-slate-900 dark:text-white leading-tight">
+                       Equipo
+                     </div>
+                     <div className={`text-xs ${subText} leading-tight mt-0.5`}>
+@@ -1366,13 +1375,13 @@ export const HomeView: React.FC<HomeViewProps> = ({ ctx }) => {
+                 <button
+                   type="button"
+                   onClick={() => navigateTo('schedule')}
+-                  className={`p-3 sm:p-3.5 rounded-2xl ${cardCls} hover:border-bamba-blue dark:hover:border-bamba-yellow transition cursor-pointer text-left flex items-center gap-2.5 sm:gap-3 group shadow-xs col-span-2 sm:col-span-1 active:scale-95`}
++                  className={`p-4 rounded-[1.5rem] ${cardCls} hover:border-bamba-blue dark:hover:border-bamba-yellow transition cursor-pointer text-left flex flex-col items-start gap-3 group hover:-translate-y-0.5 hover:shadow-lg col-span-2 sm:col-span-1 active:scale-95`}
+                 >
+-                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
++                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-400 to-blue-600 text-white shadow-md shadow-blue-500/30 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                     <Calendar className="w-4 h-4 sm:w-5 sm:h-5" />
+                   </div>
+                   <div className="min-w-0">
+-                    <div className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
++                    <div className="text-sm font-extrabold text-slate-900 dark:text-white leading-tight">
+                       Agenda
+                     </div>
+                     <div className={`text-xs ${subText} leading-tight mt-0.5`}>
+diff --git a/src/index.css b/src/index.css
+index 2b5bb83..caa7b50 100644
+--- a/src/index.css
++++ b/src/index.css
+@@ -373,3 +373,40 @@
+     padding-bottom: env(safe-area-inset-bottom);
+   }
+ }
++
++/* ---- Rediseño: acciones del hero, entrada escalonada, dock inferior ---- */
++.hero-action {
++  display: flex;
++  flex-direction: column;
++  align-items: center;
++  justify-content: center;
++  gap: 0.375rem;
++  min-height: 4.5rem;
++  padding: 0.75rem 0.875rem;
++  border-radius: 1.25rem;
++  font-size: 0.8125rem;
++  font-weight: 800;
++  line-height: 1.1;
++  text-align: center;
++  cursor: pointer;
++  transition: transform 160ms cubic-bezier(.2,.8,.2,1), filter 160ms;
++}
++.hero-action:hover { filter: brightness(1.08); }
++.hero-action:active { transform: scale(0.95); }
++@media (min-width: 640px) { .hero-action { min-width: 7rem; } }
++
++@keyframes bamba-rise {
++  from { opacity: 0; transform: translateY(12px); }
++  to { opacity: 1; transform: none; }
++}
++.animate-rise { animation: bamba-rise 420ms cubic-bezier(.2,.8,.2,1) both; }
++.rise-stagger > * { animation: bamba-rise 420ms cubic-bezier(.2,.8,.2,1) both; }
++.rise-stagger > *:nth-child(2) { animation-delay: 60ms; }
++.rise-stagger > *:nth-child(3) { animation-delay: 120ms; }
++.rise-stagger > *:nth-child(4) { animation-delay: 180ms; }
++.rise-stagger > *:nth-child(5) { animation-delay: 240ms; }
++.rise-stagger > *:nth-child(n+6) { animation-delay: 300ms; }
++@media (prefers-reduced-motion: reduce) {
++  .animate-rise, .rise-stagger > * { animation: none; }
++  .hero-action { transition: none; }
++}
+-- 
+2.43.0
+
+From f2959a770e2fb6f4fae758e9d029c5d84b88ae0c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 19:09:50 +0000
+Subject: [PATCH 2/3] =?UTF-8?q?feat(ui):=20propuesta=20de=20redise=C3=B1o?=
+ =?UTF-8?q?=20de=20Agenda,=20Clips=20y=20Finanzas?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0185UQBnsRmVc1PK5YDazNES
+---
+ src/components/views/FinancesView.tsx | 147 ++++++++++++--------------
+ src/components/views/ScheduleView.tsx |  77 +++++++++-----
+ src/components/views/SocialView.tsx   |  50 +++++++--
+ src/index.css                         |   3 +
+ 4 files changed, 164 insertions(+), 113 deletions(-)
+
+diff --git a/src/components/views/FinancesView.tsx b/src/components/views/FinancesView.tsx
+index 4b42fab..cefaa6e 100644
+--- a/src/components/views/FinancesView.tsx
++++ b/src/components/views/FinancesView.tsx
+@@ -79,16 +79,16 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ ctx }) => {
+   return (
+           <div className="space-y-5 sm:space-y-6">
+             {/* Header de Finanzas & Caja con Sub-tabs claras */}
+-            <div className={`p-4 sm:p-5 rounded-3xl ${cardCls} space-y-4`}>
++            <div className={`p-5 sm:p-6 rounded-[1.75rem] ${cardCls} space-y-4`}>
+               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                 <div>
+-                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
+-                    <Wallet className="w-5 h-5 text-bamba-blue dark:text-bamba-yellow" />
+-                    <span>Finanzas & Caja</span>
++                  <div className="text-xs font-bold uppercase tracking-[0.14em] text-bamba-blue/80 dark:text-bamba-yellow/90">
++                    {getMonthLabel(selectedMonth)}
++                  </div>
++                  <h2 className="text-[1.75rem] sm:text-3xl leading-tight font-black-bamba tracking-tight text-slate-900 dark:text-white">
++                    Finanzas
+                   </h2>
+-                  <p className={`text-xs ${subText} mt-0.5`}>
+-                    Control total de la economía de Bamba: sponsors comerciales, presupuesto mensual y recibos de transferencias • {getMonthLabel(selectedMonth)}
+-                  </p>
++                  <p className={`text-xs ${subText} mt-0.5`}>Sponsors, presupuesto, sueldos y comprobantes</p>
+                 </div>
+               </div>
+ 
+@@ -241,77 +241,70 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ ctx }) => {
+ 
+               return (
+               <>
+-                {/* BARRA SUPERIOR: RESUMEN DE CAJA REAL DEL MES */}
+-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
+-                  <div className={`p-4 rounded-2xl ${cardCls} border border-slate-200/80 dark:border-slate-800`}>
+-                    <div className="flex items-center justify-between gap-2">
+-                      <span className={`text-xs font-semibold uppercase tracking-wider ${subText}`}>
+-                        Ingresos Cobrados
+-                      </span>
+-                      <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+-                        {paidSponsorsCount}/{sponsors.length} marcas
+-                      </span>
+-                    </div>
+-                    <div className="text-xl sm:text-2xl font-extrabold font-mono-num tabular-nums text-emerald-600 dark:text-emerald-400 mt-1">
+-                      {formatARS(collectedSponsors)}
+-                    </div>
+-                    <div className={`text-xs font-mono-num tabular-nums mt-1 ${subText}`}>
+-                      Pendiente de cobro: <strong className="text-amber-600 dark:text-amber-400">{formatARS(pendingSponsorsToCollect)}</strong>
+-                    </div>
+-                  </div>
+-
+-                  <div className={`p-4 rounded-2xl ${cardCls} border border-slate-200/80 dark:border-slate-800`}>
+-                    <div className="flex items-center justify-between gap-2">
+-                      <span className={`text-xs font-semibold uppercase tracking-wider ${subText}`}>
+-                        Salidas Operativas Pagadas
+-                      </span>
+-                      <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-700 dark:text-rose-300">
+-                        Caja real
+-                      </span>
+-                    </div>
+-                    <div className="text-xl sm:text-2xl font-extrabold font-mono-num tabular-nums text-rose-600 dark:text-rose-400 mt-1">
+-                      {formatARS(totalPaidOutflows)}
+-                    </div>
+-                    <div className={`text-xs font-mono-num tabular-nums mt-1 ${subText} truncate`}>
+-                      Honorarios {formatARS(paidPayrollMonthly)} • Gastos {formatARS(paidExpensesMonthly)} • Reint. {formatARS(paidReimbursementsMonthly)}
+-                    </div>
+-                  </div>
+-
+-                  <div
+-                    className={`p-4 rounded-2xl border ${
+-                      netCashFlow >= 0
+-                        ? 'bg-emerald-500/5 border-emerald-500/30'
+-                        : 'bg-rose-500/5 border-rose-500/30'
+-                    }`}
+-                  >
+-                    <div className="flex items-center justify-between gap-2">
+-                      <span className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-white">
+-                        Flujo Neto de Caja
+-                      </span>
+-                      <span
+-                        className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+-                          netCashFlow >= 0
+-                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+-                            : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+-                        }`}
+-                      >
+-                        Cobrado − Pagado
+-                      </span>
+-                    </div>
+-                    <div
+-                      className={`text-xl sm:text-2xl font-extrabold font-mono-num tabular-nums mt-1 ${
+-                        netCashFlow >= 0
+-                          ? 'text-emerald-600 dark:text-emerald-400'
+-                          : 'text-rose-600 dark:text-rose-400'
+-                      }`}
+-                    >
+-                      {netCashFlow >= 0 ? `+${formatARS(netCashFlow)}` : formatARS(netCashFlow)}
+-                    </div>
+-                    <div className={`text-xs mt-1 ${subText}`}>
+-                      Resultado real ejecutado en {getMonthLabel(selectedMonth)}
++                {/* BARRA SUPERIOR: RESUMEN DE CAJA REAL DEL MES (tarjeta protagonista) */}
++                {(() => {
++                  const totalExpected = collectedSponsors + pendingSponsorsToCollect;
++                  const collectedPct = totalExpected > 0 ? Math.round((collectedSponsors / totalExpected) * 100) : 0;
++                  return (
++                    <div className="relative overflow-hidden rounded-[2rem] p-5 sm:p-7 text-white shadow-2xl shadow-bamba-blue/25 bg-[radial-gradient(120%_90%_at_100%_0%,#2D5096_0%,#16295A_40%,#0A0F1D_80%)] animate-rise">
++                      <div className="absolute -top-20 -right-16 w-64 h-64 rounded-full bg-bamba-yellow/15 blur-3xl pointer-events-none" />
++                      <div className="relative space-y-5">
++                        <div className="flex items-center justify-between gap-2">
++                          <span className="text-xs font-bold uppercase tracking-[0.12em] text-bamba-yellow">
++                            Flujo neto del mes
++                          </span>
++                          <span
++                            className={`text-xs font-extrabold px-2.5 py-1 rounded-full ${
++                              netCashFlow >= 0 ? 'bg-emerald-400/20 text-emerald-200' : 'bg-rose-400/20 text-rose-200'
++                            }`}
++                          >
++                            {netCashFlow >= 0 ? 'En positivo' : 'En negativo'}
++                          </span>
++                        </div>
++                        <div className="text-[2.75rem] sm:text-6xl leading-none font-black tabular-nums tracking-tight">
++                          {netCashFlow >= 0 ? `+${formatARS(netCashFlow)}` : formatARS(netCashFlow)}
++                        </div>
++                        <div className="grid grid-cols-2 gap-3">
++                          <div className="rounded-2xl bg-white/8 ring-1 ring-inset ring-white/10 p-3.5">
++                            <div className="text-xs font-semibold text-slate-300">Cobrado</div>
++                            <div className="text-xl font-extrabold tabular-nums text-emerald-300 mt-0.5">
++                              {formatARS(collectedSponsors)}
++                            </div>
++                            <div className="text-xs text-slate-300 mt-0.5">
++                              {paidSponsorsCount}/{sponsors.length} marcas
++                            </div>
++                          </div>
++                          <div className="rounded-2xl bg-white/8 ring-1 ring-inset ring-white/10 p-3.5">
++                            <div className="text-xs font-semibold text-slate-300">Pagado</div>
++                            <div className="text-xl font-extrabold tabular-nums text-rose-300 mt-0.5">
++                              {formatARS(totalPaidOutflows)}
++                            </div>
++                            <div className="text-xs text-slate-300 mt-0.5 truncate">
++                              Honorarios {formatARS(paidPayrollMonthly)} · Gastos {formatARS(paidExpensesMonthly)}
++                            </div>
++                          </div>
++                        </div>
++                        <div className="space-y-1.5">
++                          <div className="flex items-center justify-between text-xs font-semibold text-slate-300">
++                            <span>Cobranza de sponsors</span>
++                            <span className="tabular-nums">
++                              {collectedPct}% · falta <strong className="text-bamba-yellow">{formatARS(pendingSponsorsToCollect)}</strong>
++                            </span>
++                          </div>
++                          <div className="h-2 rounded-full bg-white/10 overflow-hidden">
++                            <div
++                              className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-bamba-yellow transition-all duration-700"
++                              style={{ width: `${collectedPct}%` }}
++                            />
++                          </div>
++                          {paidReimbursementsMonthly > 0 && (
++                            <div className="text-xs text-slate-400">Reintegros pagados: {formatARS(paidReimbursementsMonthly)}</div>
++                          )}
++                        </div>
++                      </div>
+                     </div>
+-                  </div>
+-                </div>
++                  );
++                })()}
+ 
+                 {/* DOS COLUMNAS EQUILIBRADAS: SPONSORS vs. EXTRACTO DE SALIDAS */}
+                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 sm:gap-6 items-start">
+diff --git a/src/components/views/ScheduleView.tsx b/src/components/views/ScheduleView.tsx
+index dc5505b..3de498f 100644
+--- a/src/components/views/ScheduleView.tsx
++++ b/src/components/views/ScheduleView.tsx
+@@ -553,12 +553,15 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ ctx }) => {
+                 <div className={`p-5 sm:p-6 rounded-3xl ${cardCls} space-y-4`}>
+                   <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                     <div>
+-                      <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+-                        Agenda & Grabaciones
++                      <div className="text-xs font-bold uppercase tracking-[0.14em] text-bamba-blue/80 dark:text-bamba-yellow/90">
++                        {getMonthLabel(selectedMonth)}
++                      </div>
++                      <h2 className="text-[1.75rem] sm:text-3xl leading-tight font-black-bamba tracking-tight text-slate-900 dark:text-white">
++                        Agenda
+                       </h2>
+                       <div className="flex items-center gap-2 mt-0.5">
+                         <span className={`text-xs ${subText}`}>
+-                          Vivos de los martes, grabaciones de contenidos y entrevistas • {getMonthLabel(selectedMonth)}
++                          Vivos, grabaciones, coberturas y entrevistas
+                         </span>
+                       </div>
+                     </div>
+@@ -574,7 +577,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ ctx }) => {
+                         >
+                           <ChevronLeft className="w-4 h-4" />
+                         </button>
+-                        <span className="text-xs font-bold px-2 capitalize font-mono-num">
++                        <span className="text-sm font-bold px-2 first-letter:uppercase">
+                           {getMonthLabel(selectedMonth)}
+                         </span>
+                         <button aria-label="Mes siguiente"
+@@ -871,7 +874,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ ctx }) => {
+                   });
+ 
+                   return (
+-                  <div className="space-y-3.5">
++                  <div className="space-y-3">
+                     {mergedAgenda.map((item, agendaIdx) => {
+                       const staggerStyle =
+                         agendaIdx < 8
+@@ -897,9 +900,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ ctx }) => {
+                             key={h.id}
+                             style={staggerStyle}
+                             onClick={() => setSelectedJewishEvent(h)}
+-                            className={`${staggerCls} px-3.5 py-2.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2 cursor-pointer hover:brightness-95 dark:hover:brightness-110 transition ${stripCls}`}
++                            className={`${staggerCls} pl-3 pr-1.5 py-1.5 rounded-full border flex items-center justify-between gap-2 cursor-pointer hover:brightness-95 dark:hover:brightness-110 transition ${stripCls}`}
+                           >
+-                            <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
++                            <div className="flex items-center gap-2 min-w-0 truncate">
+                               <span className="text-sm shrink-0">{h.icon}</span>
+                               <span className="text-xs font-extrabold">
+                                 {h.title}
+@@ -921,7 +924,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ ctx }) => {
+                             </div>
+ 
+                             <div className="flex items-center gap-2 shrink-0">
+-                              <span className="px-2 py-0.5 rounded-md bg-white/70 dark:bg-slate-900/60 text-xs font-bold border border-black/5 dark:border-white/10">
++                              <span className="hidden sm:inline px-2 py-0.5 rounded-md bg-white/70 dark:bg-slate-900/60 text-xs font-bold border border-black/5 dark:border-white/10">
+                                 {h.categoryLabel}
+                               </span>
+                               {(effectiveRole === 'superadmin' || effectiveRole === 'production') && (
+@@ -934,7 +937,9 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ ctx }) => {
+                                       eventType: h.isBlocking ? 'recording' : undefined
+                                     });
+                                   }}
+-                                  className="px-2 py-0.5 rounded-lg bg-white/85 dark:bg-slate-900/80 hover:bg-white text-bamba-blue dark:text-bamba-yellow text-xs font-bold border border-slate-200/80 dark:border-slate-700 cursor-pointer transition"
++                                  aria-label="Sumar contenido para esta fecha"
++                                  title="Sumar contenido para esta fecha"
++                                  className="px-2.5 py-1 rounded-full bg-white/90 dark:bg-slate-900/80 hover:bg-white text-bamba-blue dark:text-bamba-yellow text-xs font-bold cursor-pointer transition"
+                                 >
+                                   + Contenido
+                                 </button>
+@@ -961,37 +966,57 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ ctx }) => {
+                       return (
+                         <div
+                           key={slot.id || `${slotDate}-${ep?.startTime || 'default'}`}
+-                          className={`p-5 rounded-3xl ${cardCls} border transition flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
++                          className={`relative overflow-hidden p-5 pl-6 rounded-[1.75rem] ${cardCls} border transition flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:-translate-y-0.5 hover:shadow-lg ${
+                             isToday
+-                              ? 'border-rose-500 shadow-md ring-2 ring-rose-500/20'
++                              ? 'border-rose-500 ring-2 ring-rose-500/20'
+                               : ep
+-                              ? 'border-slate-200 dark:border-slate-800 hover:border-slate-400'
++                              ? ''
+                               : 'border-dashed border-slate-300 dark:border-slate-700 opacity-90'
+                           }`}
+                         >
++                          <span
++                            aria-hidden="true"
++                            className={`absolute left-0 top-0 bottom-0 w-1.5 ${
++                              isPast
++                                ? 'bg-slate-300 dark:bg-slate-700'
++                                : eventType === 'recording'
++                                ? 'bg-purple-500'
++                                : eventType === 'coverage'
++                                ? 'bg-teal-500'
++                                : eventType === 'interview'
++                                ? 'bg-amber-500'
++                                : eventType === 'meeting'
++                                ? 'bg-blue-500'
++                                : eventType === 'rest'
++                                ? 'bg-sky-400'
++                                : 'bg-rose-500'
++                            }`}
++                          />
+                           {/* Lado Izquierdo: Fecha destacada, Día y Tipo */}
+                           <div className="flex items-center gap-4 min-w-[200px]">
+                             <div
+-                              className={`w-14 h-14 rounded-2xl flex flex-col items-center justify-center font-mono-num shrink-0 ${
++                              className={`w-16 h-16 rounded-2xl flex flex-col items-center justify-center shrink-0 shadow-md ${
+                                 isToday && eventType === 'live'
+-                                  ? 'bg-rose-500 text-white font-bold animate-pulse'
++                                  ? 'bg-gradient-to-br from-rose-500 to-red-600 text-white shadow-rose-500/30 animate-pulse'
+                                   : isPast
+-                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
++                                  ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 shadow-none'
+                                   : eventType === 'recording'
+-                                  ? 'bg-purple-500/15 text-purple-700 dark:text-purple-300'
++                                  ? 'bg-gradient-to-br from-purple-400 to-purple-600 text-white shadow-purple-500/30'
+                                   : eventType === 'coverage'
+-                                  ? 'bg-teal-500/15 text-teal-700 dark:text-teal-300'
++                                  ? 'bg-gradient-to-br from-teal-400 to-teal-600 text-white shadow-teal-500/30'
+                                   : eventType === 'interview'
+-                                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
++                                  ? 'bg-gradient-to-br from-amber-400 to-amber-600 text-white shadow-amber-500/30'
++                                  : eventType === 'meeting'
++                                  ? 'bg-gradient-to-br from-blue-400 to-blue-600 text-white shadow-blue-500/30'
+                                   : eventType === 'rest'
+-                                  ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+-                                  : 'bg-bamba-blue/10 text-bamba-blue dark:text-bamba-yellow'
++                                  ? 'bg-gradient-to-br from-sky-300 to-sky-500 text-white shadow-sky-500/30'
++                                  : 'bg-gradient-to-br from-bamba-blue to-bamba-night text-white shadow-bamba-blue/30'
+                               }`}
+                             >
+-                              <span className="text-xs uppercase font-bold tracking-wider">
++                              <span className="text-[11px] uppercase font-bold tracking-wider opacity-90">
+                                 {getDayOfWeekName(slotDate).slice(0, 3)}
+                               </span>
+-                              <span className="text-xl font-bold leading-none">
++                              <span className="text-2xl font-black leading-none tabular-nums">
+                                 {slotDate && slotDate.includes('-') ? slotDate.split('-')[2] : '--'}
+                               </span>
+                             </div>
+@@ -1029,10 +1054,10 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ ctx }) => {
+                                     : '🔴 Vivo'}
+                                 </span>
+                               </div>
+-                              <div className={`text-xs ${subText} font-mono-num mt-0.5`}>
++                              <div className="text-sm font-bold tabular-nums text-slate-800 dark:text-slate-200 mt-1">
+                                 {eventType === 'rest'
+-                                  ? `${slotDate} • Sin programa al aire`
+-                                  : `${slotDate} • ${ep?.startTime || '20:30'} a ${ep?.endTime || '22:30'} hs`}
++                                  ? 'Sin programa al aire'
++                                  : `${ep?.startTime || '20:30'} – ${ep?.endTime || '22:30'} hs`}
+                               </div>
+                               <div className="flex items-center gap-1.5 mt-1 text-xs text-slate-500">
+                                 <MapPin className="w-3 h-3 text-slate-500 dark:text-slate-400" />
+@@ -1044,7 +1069,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ ctx }) => {
+                           {/* Centro: Título, Invitados, Temas, Conductores, Plani y PNTs */}
+                           <div className="flex-1 space-y-2 min-w-0">
+                             <div className="flex flex-wrap items-center gap-2">
+-                              <h3 className="font-bold text-base text-slate-900 dark:text-white truncate">
++                              <h3 className="font-extrabold text-lg leading-snug tracking-tight text-slate-900 dark:text-white">
+                                 {ep?.title ||
+                                   (isTuesday
+                                     ? `Martes Habitual — Bamba Streaming`
+diff --git a/src/components/views/SocialView.tsx b/src/components/views/SocialView.tsx
+index 8789ce8..bf177c1 100644
+--- a/src/components/views/SocialView.tsx
++++ b/src/components/views/SocialView.tsx
+@@ -235,8 +235,26 @@ export const SocialView: React.FC<SocialViewProps> = ({ ctx }) => {
+             {/* SECCIÓN A: MESA DE CLIPS & REELS */}
+             {socialSubView === 'clips' && (
+               <div className="space-y-3">
++                <div className="flex items-end justify-between gap-3 px-1 pt-1">
++                  <div>
++                    <div className="text-xs font-bold uppercase tracking-[0.14em] text-bamba-blue/80 dark:text-bamba-yellow/90">
++                      Mesa de edición
++                    </div>
++                    <h2 className="text-[1.75rem] sm:text-3xl leading-tight font-black-bamba tracking-tight text-slate-900 dark:text-white">
++                      Clips y Reels
++                    </h2>
++                  </div>
++                  <div className="flex items-center gap-1.5 pb-1">
++                    <span className="px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 text-xs font-extrabold tabular-nums">
++                      {clipStats.pending} por cortar
++                    </span>
++                    <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 text-xs font-extrabold tabular-nums">
++                      {clipStats.ready} listos
++                    </span>
++                  </div>
++                </div>
+                 {/* 1. Barra de Control Unificada: Búsqueda, Filtros y Acciones */}
+-                <div className={`p-3 rounded-2xl ${cardCls} space-y-2.5 border border-slate-200/80 dark:border-slate-800`}>
++                <div className={`p-4 rounded-[1.75rem] ${cardCls} space-y-3`}>
+                   <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+                     {/* Búsqueda rápida */}
+                     <div className="relative flex-1 min-w-[200px]">
+@@ -246,7 +264,7 @@ export const SocialView: React.FC<SocialViewProps> = ({ ctx }) => {
+                         placeholder="Buscar clip por título, gancho, programa o frase..."
+                         value={clipsSearchFilter}
+                         onChange={(e) => setClipsSearchFilter(e.target.value)}
+-                        className="w-full pl-9 pr-8 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 focus:outline-none focus:border-bamba-blue"
++                        className="w-full pl-10 pr-8 py-3 rounded-2xl text-sm bg-slate-100/80 dark:bg-slate-900 border border-transparent focus:bg-white dark:focus:bg-slate-950 focus:outline-none focus:border-bamba-blue focus:ring-4 focus:ring-bamba-blue/10 transition"
+                       />
+                       {clipsSearchFilter && (
+                         <button
+@@ -259,11 +277,11 @@ export const SocialView: React.FC<SocialViewProps> = ({ ctx }) => {
+                     </div>
+ 
+                     {/* Botones de Creación (+ Clip YouTube, + Alternativo y + Título y Desc. del Vivo) */}
+-                    <div className="flex items-center gap-2 shrink-0 flex-wrap sm:flex-nowrap">
++                    <div className="flex items-center gap-2 shrink-0 overflow-x-auto no-scrollbar -mx-1 px-1">
+                       <button
+                         type="button"
+                         onClick={() => openNewClipModal(undefined, 'youtube_stream')}
+-                        className="px-3.5 py-2 rounded-xl bg-bamba-blue hover:bg-bamba-blue-deep text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition shadow-xs whitespace-nowrap"
++                        className="px-4 py-2.5 rounded-full bg-bamba-blue hover:bg-bamba-blue-deep text-white text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer transition shadow-md shadow-bamba-blue/25 whitespace-nowrap active:scale-95"
+                         title="Cargar clip de transmisión de YouTube con minutaje"
+                       >
+                         <Plus className="w-4 h-4 text-bamba-yellow shrink-0" />
+@@ -273,7 +291,7 @@ export const SocialView: React.FC<SocialViewProps> = ({ ctx }) => {
+                       <button
+                         type="button"
+                         onClick={() => openNewClipModal(undefined, 'alternative_content')}
+-                        className="px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 border border-amber-500/30 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition shadow-2xs whitespace-nowrap"
++                        className="px-4 py-2.5 rounded-full bg-amber-500/15 hover:bg-amber-500/25 text-amber-900 dark:text-amber-300 text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer transition whitespace-nowrap active:scale-95"
+                         title="Cargar contenido alternativo (sin minutos ni link de YouTube)"
+                       >
+                         <FolderOpen className="w-4 h-4 text-bamba-yellow shrink-0" />
+@@ -284,7 +302,7 @@ export const SocialView: React.FC<SocialViewProps> = ({ ctx }) => {
+                       <button
+                         type="button"
+                         onClick={() => openNewClipModal(undefined, 'post_live_vod')}
+-                        className="px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 border border-rose-500/30 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition shadow-2xs whitespace-nowrap"
++                        className="px-4 py-2.5 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer transition whitespace-nowrap active:scale-95"
+                         title="Cargar Título y Descripción optimizados para el Vivo grabado en YouTube (VOD) con capítulos"
+                       >
+                         <Radio className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+@@ -297,7 +315,7 @@ export const SocialView: React.FC<SocialViewProps> = ({ ctx }) => {
+                   {/* Barra de Filtros, Orden y Vista Unificada */}
+                   <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex flex-col gap-2.5">
+                     {/* Pills de Filtro Rápido por Estado */}
+-                    <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtrar clips por estado">
++                    <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar -mx-1 px-1" role="group" aria-label="Filtrar clips por estado">
+                       {[
+                         {
+                           value: 'all',
+@@ -346,7 +364,7 @@ export const SocialView: React.FC<SocialViewProps> = ({ ctx }) => {
+                             type="button"
+                             onClick={() => setClipsStatusFilter(pill.value as any)}
+                             aria-pressed={isActive}
+-                            className={`px-2.5 py-1 rounded-full text-xs font-bold border transition cursor-pointer inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bamba-blue ${
++                            className={`shrink-0 px-3.5 py-2 rounded-full text-sm font-bold border transition cursor-pointer inline-flex items-center gap-1.5 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bamba-blue ${
+                               isActive ? pill.activeCls : pill.idleCls
+                             }`}
+                           >
+@@ -1025,8 +1043,20 @@ export const SocialView: React.FC<SocialViewProps> = ({ ctx }) => {
+                         <div
+                           key={clip.id}
+                           style={clipStaggerStyle}
+-                          className={`${clipIdx < 8 ? 'bamba-stagger-item' : ''} p-4 rounded-2xl ${cardCls} space-y-3 border border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 transition flex flex-col justify-between shadow-xs`}
++                          className={`${clipIdx < 8 ? 'bamba-stagger-item' : ''} relative overflow-hidden p-4 pl-5 rounded-[1.5rem] ${cardCls} space-y-3 transition flex flex-col justify-between hover:-translate-y-0.5 hover:shadow-lg`}
+                         >
++                          <span
++                            aria-hidden="true"
++                            className={`absolute left-0 top-0 bottom-0 w-1.5 ${
++                              clip.status === 'published'
++                                ? 'bg-purple-500'
++                                : clip.status === 'ready_to_publish'
++                                ? 'bg-emerald-500'
++                                : clip.status === 'editing'
++                                ? 'bg-sky-500'
++                                : 'bg-amber-500'
++                            }`}
++                          />
+                           <div className="space-y-2.5">
+                             {/* Cabecera de la ficha: Fila 1 (Fecha de Salida Programada + Estado) */}
+                             <div className="flex items-center justify-between gap-2">
+@@ -1048,7 +1078,7 @@ export const SocialView: React.FC<SocialViewProps> = ({ ctx }) => {
+                               <select
+                                 value={clip.status}
+                                 onChange={(e) => handleChangeClipStatus(clip.id, e.target.value as ClipStatus)}
+-                                className={`text-xs font-bold px-2.5 py-1 rounded-lg border cursor-pointer ${currentSt.bg} ${currentSt.text} focus:outline-none shrink-0 shadow-2xs`}
++                                className={`text-xs font-extrabold px-3 py-1.5 rounded-full border cursor-pointer ${currentSt.bg} ${currentSt.text} focus:outline-none shrink-0`}
+                               >
+                                 <option value="pending_cut">Pendiente</option>
+                                 <option value="editing">En Edición</option>
+diff --git a/src/index.css b/src/index.css
+index caa7b50..adaa527 100644
+--- a/src/index.css
++++ b/src/index.css
+@@ -410,3 +410,6 @@
+   .animate-rise, .rise-stagger > * { animation: none; }
+   .hero-action { transition: none; }
+ }
++
++.no-scrollbar { scrollbar-width: none; }
++.no-scrollbar::-webkit-scrollbar { display: none; }
+-- 
+2.43.0
+
+From 5cf9d07af56583a03b18686fbab000f0580b588f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 19:10:11 +0000
+Subject: [PATCH 3/3] =?UTF-8?q?test:=20actualizar=20t=C3=ADtulo=20esperado?=
+ =?UTF-8?q?=20de=20Finanzas?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0185UQBnsRmVc1PK5YDazNES
+---
+ src/__tests__/viewsSmoke.test.tsx | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/__tests__/viewsSmoke.test.tsx b/src/__tests__/viewsSmoke.test.tsx
+index 209c325..3a92b24 100644
+--- a/src/__tests__/viewsSmoke.test.tsx
++++ b/src/__tests__/viewsSmoke.test.tsx
+@@ -665,7 +665,7 @@ describe('Smoke Test de renderizado de las 7 vistas lazy extraídas', () => {
+     {
+       name: 'FinancesView',
+       loader: () => import('../components/views/FinancesView'),
+-      expectedText: /Finanzas & Caja/i
++      expectedText: /Finanzas/i
+     },
+     {
+       name: 'TeamView',
+-- 
+2.43.0
+
