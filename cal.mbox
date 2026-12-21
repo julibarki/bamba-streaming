@@ -1,0 +1,973 @@
+From 9296732bd9891a18f9fcdb1f691326b0fede5896 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 19:16:28 +0000
+Subject: [PATCH 1/3] =?UTF-8?q?feat(ui):=20tablero=20de=20producci=C3=B3n?=
+ =?UTF-8?q?=20en=20Clips=20(hecho=20vs.=20por=20hacer)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0185UQBnsRmVc1PK5YDazNES
+---
+ src/components/views/SocialView.tsx | 132 ++++++++++++++++++++++++++--
+ 1 file changed, 123 insertions(+), 9 deletions(-)
+
+diff --git a/src/components/views/SocialView.tsx b/src/components/views/SocialView.tsx
+index bf177c1..5c735da 100644
+--- a/src/components/views/SocialView.tsx
++++ b/src/components/views/SocialView.tsx
+@@ -244,15 +244,129 @@ export const SocialView: React.FC<SocialViewProps> = ({ ctx }) => {
+                       Clips y Reels
+                     </h2>
+                   </div>
+-                  <div className="flex items-center gap-1.5 pb-1">
+-                    <span className="px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 text-xs font-extrabold tabular-nums">
+-                      {clipStats.pending} por cortar
+-                    </span>
+-                    <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 text-xs font-extrabold tabular-nums">
+-                      {clipStats.ready} listos
+-                    </span>
+-                  </div>
+                 </div>
++
++                {/* Tablero de producción: hecho vs. por hacer */}
++                {(() => {
++                  const total = clips.length;
++                  const monthKey = new Date().toISOString().slice(0, 7);
++                  const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
++                  const publishedThisMonth = clips.filter((c) => (c.publishedAt || '').startsWith(monthKey)).length;
++                  const doneThisWeek = clips.filter(
++                    (c) =>
++                      (c.publishedAt && Date.parse(c.publishedAt) >= weekAgo) ||
++                      (c.readyAt && Date.parse(c.readyAt) >= weekAgo)
++                  ).length;
++                  const toDo = clipStats.pending + clipStats.editing;
++                  const done = clipStats.ready + clipStats.published;
++                  const donePct = total > 0 ? Math.round((done / total) * 100) : 0;
++                  const stages = [
++                    { key: 'pending_cut', label: 'Por cortar', count: clipStats.pending, dot: 'bg-amber-500', bar: 'bg-amber-400', tile: 'from-amber-400/15 to-amber-500/5 text-amber-900 dark:text-amber-200' },
++                    { key: 'editing', label: 'En edición', count: clipStats.editing, dot: 'bg-sky-500', bar: 'bg-sky-500', tile: 'from-sky-400/15 to-sky-500/5 text-sky-900 dark:text-sky-200' },
++                    { key: 'ready_to_publish', label: 'Listos', count: clipStats.ready, dot: 'bg-emerald-500', bar: 'bg-emerald-500', tile: 'from-emerald-400/15 to-emerald-500/5 text-emerald-900 dark:text-emerald-200' },
++                    { key: 'published', label: 'Publicados', count: clipStats.published, dot: 'bg-purple-500', bar: 'bg-purple-500', tile: 'from-purple-400/15 to-purple-500/5 text-purple-900 dark:text-purple-200' }
++                  ];
++                  const nextUp = clips
++                    .filter((c) => c.status === 'pending_cut' || c.status === 'editing')
++                    .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''))
++                    .slice(0, 3);
++                  return (
++                    <div className={`p-4 sm:p-5 rounded-[1.75rem] ${cardCls} space-y-4 animate-rise`}>
++                      <div className="grid grid-cols-2 gap-3">
++                        <div className="rounded-2xl p-3.5 bg-gradient-to-br from-bamba-blue to-bamba-night text-white shadow-md shadow-bamba-blue/25">
++                          <div className="text-xs font-semibold text-blue-100">Por hacer</div>
++                          <div className="text-4xl font-black tabular-nums leading-none mt-1">{toDo}</div>
++                          <div className="text-xs text-blue-100 mt-1">
++                            {clipStats.pending} por cortar · {clipStats.editing} en edición
++                          </div>
++                        </div>
++                        <div className="rounded-2xl p-3.5 bg-gradient-to-br from-emerald-500 to-emerald-700 text-white shadow-md shadow-emerald-600/25">
++                          <div className="text-xs font-semibold text-emerald-100">Hecho</div>
++                          <div className="text-4xl font-black tabular-nums leading-none mt-1">{done}</div>
++                          <div className="text-xs text-emerald-100 mt-1">
++                            {clipStats.ready} listos · {clipStats.published} publicados
++                          </div>
++                        </div>
++                      </div>
++
++                      <div className="space-y-1.5">
++                        <div className="flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-300">
++                          <span>Avance de la mesa</span>
++                          <span className="tabular-nums">{donePct}% hecho · {total} en total</span>
++                        </div>
++                        <div className="flex h-3 rounded-full overflow-hidden bg-slate-100 dark:bg-slate-800">
++                          {[...stages].reverse().map((st) =>
++                            st.count > 0 ? (
++                              <div
++                                key={st.key}
++                                className={`${st.bar} h-full first:rounded-l-full last:rounded-r-full transition-all duration-700`}
++                                style={{ width: `${(st.count / Math.max(total, 1)) * 100}%` }}
++                                title={`${st.label}: ${st.count}`}
++                              />
++                            ) : null
++                          )}
++                        </div>
++                      </div>
++
++                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" role="group" aria-label="Etapas de la mesa de clips">
++                        {stages.map((st, i) => {
++                          const isActive = clipsStatusFilter === st.key;
++                          return (
++                            <button
++                              key={st.key}
++                              type="button"
++                              aria-pressed={isActive}
++                              onClick={() => setClipsStatusFilter((isActive ? 'all' : st.key) as any)}
++                              className={`relative rounded-2xl p-2.5 text-left bg-gradient-to-br ${st.tile} transition active:scale-95 cursor-pointer ${
++                                isActive ? 'ring-2 ring-bamba-blue dark:ring-bamba-yellow' : ''
++                              }`}
++                            >
++                              <div className="flex items-center gap-1.5">
++                                <span className={`w-2 h-2 rounded-full ${st.dot}`} />
++                                <span className="text-xs font-bold leading-tight truncate">{st.label}</span>
++                              </div>
++                              <div className="text-2xl font-black tabular-nums leading-none mt-1.5">{st.count}</div>
++                              {i < stages.length - 1 && (
++                                <span aria-hidden="true" className="hidden sm:inline absolute -right-1.5 top-1/2 -translate-y-1/2 z-10 text-slate-300 dark:text-slate-600 text-xs">›</span>
++                              )}
++                            </button>
++                          );
++                        })}
++                      </div>
++
++                      <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
++                        <span className="px-2.5 py-1 rounded-full bg-purple-500/10 text-purple-800 dark:text-purple-300">
++                          {publishedThisMonth} publicados este mes
++                        </span>
++                        <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-800 dark:text-emerald-300">
++                          {doneThisWeek} terminados en los últimos 7 días
++                        </span>
++                      </div>
++
++                      {nextUp.length > 0 && (
++                        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
++                          <div className="text-xs font-bold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400">
++                            Lo que sigue
++                          </div>
++                          {nextUp.map((c) => (
++                            <div key={c.id} className="flex items-center gap-2.5">
++                              <span
++                                className={`w-2 h-2 rounded-full shrink-0 ${c.status === 'editing' ? 'bg-sky-500' : 'bg-amber-500'}`}
++                              />
++                              <span className="text-sm font-semibold text-slate-800 dark:text-slate-100 truncate flex-1">
++                                {c.proposedTitle || c.hook || c.programTitle || 'Clip sin título'}
++                              </span>
++                              <span className="text-xs text-slate-500 dark:text-slate-400 shrink-0">
++                                {c.status === 'editing' ? 'En edición' : 'Por cortar'}
++                              </span>
++                            </div>
++                          ))}
++                        </div>
++                      )}
++                    </div>
++                  );
++                })()}
++
+                 {/* 1. Barra de Control Unificada: Búsqueda, Filtros y Acciones */}
+                 <div className={`p-4 rounded-[1.75rem] ${cardCls} space-y-3`}>
+                   <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+@@ -315,7 +429,7 @@ export const SocialView: React.FC<SocialViewProps> = ({ ctx }) => {
+                   {/* Barra de Filtros, Orden y Vista Unificada */}
+                   <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex flex-col gap-2.5">
+                     {/* Pills de Filtro Rápido por Estado */}
+-                    <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar -mx-1 px-1" role="group" aria-label="Filtrar clips por estado">
++                    <div className="hidden sm:flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar -mx-1 px-1" role="group" aria-label="Filtrar clips por estado">
+                       {[
+                         {
+                           value: 'all',
+-- 
+2.43.0
+
+
+From 170da8cb4720eae9e7d5535a495ad6b8791b85d7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 19:32:29 +0000
+Subject: [PATCH 2/3] feat(agenda): programar contenidos en el Calendario (CM)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- Cada día muestra publicaciones programadas y cuántos están convocados a grabar
+- Panel del día: qué se graba, quién va (y quién confirmó) y qué se publica
+- La CM puede agendar grabaciones, coberturas y entrevistas y programar publicaciones
+- Fecha de publicación del clip con selector de día y hora
+- Reglas: la CM crea/edita/borra solo eventos de contenido (con tests)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0185UQBnsRmVc1PK5YDazNES
+---
+ firestore.rules                       |  15 +-
+ rules-tests/firestore.rules.test.ts   |  53 +++-
+ scripts/seed-preview.mjs              |  11 +-
+ src/App.tsx                           |  10 +-
+ src/components/PublishDateInput.tsx   |  55 ++++
+ src/components/views/AppModals.tsx    |  26 +-
+ src/components/views/ScheduleView.tsx | 353 ++++++++++++++++++++++++--
+ 7 files changed, 481 insertions(+), 42 deletions(-)
+ create mode 100644 src/components/PublishDateInput.tsx
+
+diff --git a/firestore.rules b/firestore.rules
+index 7be08b4..ca5bd5a 100644
+--- a/firestore.rules
++++ b/firestore.rules
+@@ -472,6 +472,11 @@ service cloud.firestore {
+     }
+ 
+     // Check if user is Super Admin, Production, or Community Manager (CM)
++    // Eventos de contenido que la CM puede agendar (no vivos, reuniones ni descansos).
++    function isContentEvent(data) {
++      return 'eventType' in data && data.eventType in ['recording', 'coverage', 'interview'];
++    }
++
+     function isCmOrAdmin() {
+       return isBootstrapAdmin() ||
+         (isAuthenticated() &&
+@@ -1372,8 +1377,13 @@ service cloud.firestore {
+ 
+     match /episodes/{episodeId} {
+       allow read: if isApprovedUser();
+-      allow create: if isAdminOrProduction() && isValidEpisode(request.resource.data);
++      allow create: if (isAdminOrProduction() && isValidEpisode(request.resource.data)) ||
++                      (isCmOrAdmin() && isContentEvent(request.resource.data) &&
++                       isValidEpisode(request.resource.data));
+       allow update: if (isAdminOrProduction() && isValidEpisode(request.resource.data)) ||
++                      (isCmOrAdmin() && isContentEvent(resource.data) &&
++                       isContentEvent(request.resource.data) &&
++                       isValidEpisode(request.resource.data)) ||
+                       (isStaffEditor() &&
+                        areImmutableFieldsUnchanged([
+                          'id', 'date', 'eventType', 'createdAt', 'sponsorPntIds',
+@@ -1395,7 +1405,8 @@ service cloud.firestore {
+                          'confirmedMemberIds', 'declinedReasons', 'attendanceResponses', 'updatedAt', 'updatedBy'
+                        ]) &&
+                        isValidEpisodeAttendanceUpdate(request.resource.data));
+-      allow delete: if isAdminOrProduction();
++      allow delete: if isAdminOrProduction() ||
++                      (isCmOrAdmin() && isContentEvent(resource.data));
+ 
+       match /internal/{docId} {
+         allow read: if isAdminOrProduction();
+diff --git a/rules-tests/firestore.rules.test.ts b/rules-tests/firestore.rules.test.ts
+index f49d0b1..267d091 100644
+--- a/rules-tests/firestore.rules.test.ts
++++ b/rules-tests/firestore.rules.test.ts
+@@ -11,7 +11,7 @@ import {
+   initializeTestEnvironment,
+   type RulesTestEnvironment
+ } from '@firebase/rules-unit-testing';
+-import { doc, getDoc, setDoc, updateDoc, collection, getDocs } from 'firebase/firestore';
++import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs } from 'firebase/firestore';
+ 
+ let env: RulesTestEnvironment;
+ 
+@@ -22,6 +22,7 @@ const users = {
+   prod: { uid: 'u-prod', email: 'prod@example.com', role: 'production', status: 'approved', linkedMemberId: 'm-prod' },
+   ana: { uid: 'u-ana', email: 'ana@example.com', role: 'conductor', status: 'approved', linkedMemberId: 'm-ana' },
+   beto: { uid: 'u-beto', email: 'beto@example.com', role: 'conductor', status: 'approved', linkedMemberId: 'm-beto' },
++  cm: { uid: 'u-cm', email: 'cm@example.com', role: 'cm', status: 'approved', linkedMemberId: 'm-cm' },
+   pending: { uid: 'u-pend', email: 'pend@example.com', role: 'conductor', status: 'pending' }
+ } as const;
+ 
+@@ -89,6 +90,56 @@ beforeEach(async () => {
+   });
+ });
+ 
++describe('episodes (la CM agenda contenido)', () => {
++  const recording = (id: string, extra: Record<string, unknown> = {}) => ({
++    id,
++    title: 'Grabación reels',
++    programName: 'Bamba Streaming',
++    date: '2026-12-23',
++    eventType: 'recording',
++    startTime: '16:00',
++    endTime: '18:00',
++    attendeeIds: ['m-ana'],
++    notes: '',
++    status: 'scheduled',
++    createdAt: NOW,
++    ...extra
++  });
++
++  it('la CM puede crear, editar y borrar una grabación', async () => {
++    const ref = doc(ctx('cm'), 'episodes', 'rec1');
++    await assertSucceeds(setDoc(ref, recording('rec1')));
++    await assertSucceeds(updateDoc(ref, { startTime: '17:00', attendeeIds: ['m-ana', 'm-beto'], updatedAt: NOW }));
++    await assertSucceeds(deleteDoc(ref));
++  });
++
++  it('la CM puede agendar coberturas y entrevistas', async () => {
++    await assertSucceeds(setDoc(doc(ctx('cm'), 'episodes', 'cov1'), recording('cov1', { eventType: 'coverage' })));
++    await assertSucceeds(setDoc(doc(ctx('cm'), 'episodes', 'int1'), recording('int1', { eventType: 'interview' })));
++  });
++
++  it('la CM no puede crear vivos, reuniones ni eventos sin tipo', async () => {
++    await assertFails(setDoc(doc(ctx('cm'), 'episodes', 'x1'), recording('x1', { eventType: 'live' })));
++    await assertFails(setDoc(doc(ctx('cm'), 'episodes', 'x2'), recording('x2', { eventType: 'meeting' })));
++    const { eventType, ...noType } = recording('x3');
++    await assertFails(setDoc(doc(ctx('cm'), 'episodes', 'x3'), noType));
++  });
++
++  it('la CM no puede convertir una grabación en vivo', async () => {
++    await assertSucceeds(setDoc(doc(ctx('cm'), 'episodes', 'rec2'), recording('rec2')));
++    await assertFails(updateDoc(doc(ctx('cm'), 'episodes', 'rec2'), { eventType: 'live', updatedAt: NOW }));
++  });
++
++  it('la CM no puede editar ni borrar el vivo', async () => {
++    await assertFails(updateDoc(doc(ctx('cm'), 'episodes', 'ep1'), { startTime: '18:00', updatedAt: NOW }));
++    await assertFails(deleteDoc(doc(ctx('cm'), 'episodes', 'ep1')));
++  });
++
++  it('un conductor no puede agendar grabaciones', async () => {
++    await assertFails(setDoc(doc(ctx('ana'), 'episodes', 'rec3'), recording('rec3')));
++  });
++});
++
+ describe('team_members (alias/CBU)', () => {
+   it('una persona aprobada puede editar su propio alias', async () => {
+     await assertSucceeds(updateDoc(doc(ctx('ana'), 'team_members', 'm-ana'), { aliasCbu: 'nuevo.alias', updatedAt: NOW }));
+diff --git a/scripts/seed-preview.mjs b/scripts/seed-preview.mjs
+index 1be16ab..23738d5 100644
+--- a/scripts/seed-preview.mjs
++++ b/scripts/seed-preview.mjs
+@@ -105,7 +105,8 @@ await env.withSecurityRulesDisabled(async (ctx) => {
+     { id: 'ep-next', date: ymd(nextTuesday), title: 'Judaísmo y redes: ¿quién marca la agenda?', status: 'scheduled', confirmedMemberIds: ['m-ari', 'm-tami'] },
+     { id: 'ep-past1', date: ymd(addDays(-7)), title: 'Fin de año en la comunidad', status: 'completed', confirmedMemberIds: conductors },
+     { id: 'ep-past2', date: ymd(addDays(-14)), title: 'Debate: tradición y modernidad', status: 'completed', confirmedMemberIds: conductors.slice(0, 3) },
+-    { id: 'ep-rec', date: ymd(addDays(3)), title: 'Grabación entrevista especial', status: 'scheduled', eventType: 'recording', confirmedMemberIds: [] }
++    { id: 'ep-rec', date: ymd(addDays(3)), title: 'Grabación de reels: fin de año', status: 'scheduled', eventType: 'recording', startTime: '16:00', endTime: '18:00', attendeeIds: ['m-ari', 'm-nico', 'm-joaco', 'm-cami'], tableSeating: [], sponsorPntIds: [], confirmedMemberIds: ['m-ari', 'm-cami'] },
++    { id: 'ep-cov', date: ymd(addDays(9)), title: 'Cobertura: encendido de Janucá', status: 'scheduled', eventType: 'coverage', startTime: '19:00', endTime: '21:00', location: 'Plaza Alemania', attendeeIds: ['m-tami', 'm-cami'], tableSeating: [], sponsorPntIds: [], confirmedMemberIds: ['m-tami'] }
+   ];
+   for (const e of episodes) {
+     await setDoc(doc(db, 'episodes', e.id), {
+@@ -134,9 +135,11 @@ await env.withSecurityRulesDisabled(async (ctx) => {
+   for (const t of txs) await setDoc(doc(db, 'transactions', t.id), { date: ymd(addDays(-3)), paymentMonth: month, createdAt: now, ...t });
+   const clips = [
+     { id: 'c-1', status: 'pending_cut', proposedTitle: '¿Quién marca la agenda en redes?', hook: '"Nadie te cuenta esto"', startTime: '20:43', endTime: '21:44' },
+-    { id: 'c-2', status: 'editing', proposedTitle: 'La anécdota de Tami en Jerusalén', hook: '"Me perdí en la ciudad vieja"', startTime: '35:10', endTime: '36:02' },
+-    { id: 'c-3', status: 'ready_to_publish', proposedTitle: 'Tradición vs. modernidad en 60 segundos', hook: '"¿Se puede ser las dos cosas?"', startTime: '12:01', endTime: '13:00' },
+-    { id: 'c-4', status: 'published', proposedTitle: 'El debut de Bamba', hook: '"Así empezó todo"', startTime: '02:00', endTime: '02:58' }
++    { id: 'c-2', status: 'editing', proposedTitle: 'La anécdota de Tami en Jerusalén', hook: '"Me perdí en la ciudad vieja"', startTime: '35:10', endTime: '36:02', scheduledPublishDate: `${ymd(addDays(3))} 18:00` },
++    { id: 'c-3', status: 'ready_to_publish', proposedTitle: 'Tradición vs. modernidad en 60 segundos', hook: '"¿Se puede ser las dos cosas?"', startTime: '12:01', endTime: '13:00', scheduledPublishDate: `${ymd(addDays(0))} 19:30` },
++    { id: 'c-4', status: 'published', proposedTitle: 'El debut de Bamba', hook: '"Así empezó todo"', startTime: '02:00', endTime: '02:58', scheduledPublishDate: `${ymd(addDays(-4))} 12:00` },
++    { id: 'c-5', status: 'pending_cut', proposedTitle: 'Lo mejor del vivo del martes', hook: '"Esto no salió al aire"', startTime: '50:00', endTime: '51:00', contentType: 'tiktok', scheduledPublishDate: `${ymd(addDays(3))} 21:00` },
++    { id: 'c-6', status: 'ready_to_publish', proposedTitle: 'Story: cuenta regresiva al vivo', hook: '"Mañana 20:30"', startTime: '00:00', endTime: '00:15', contentType: 'story', scheduledPublishDate: `${ymd(addDays(0))} 12:00` }
+   ];
+   for (const c of clips) {
+     await setDoc(doc(db, 'social_clips', c.id), {
+diff --git a/src/App.tsx b/src/App.tsx
+index 993d1f5..635a60a 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -3893,7 +3893,7 @@ export function App() {
+     window.open(targetUrl, '_blank', 'noopener,noreferrer');
+   };
+ 
+-  const openNewClipModal = (prefillEpisode?: Episode, defaultOrigin: ClipOrigin = 'youtube_stream') => {
++  const openNewClipModal = (prefillEpisode?: Episode, defaultOrigin: ClipOrigin = 'youtube_stream', prefillPublishDate?: string) => {
+     const eligibleLiveEpisodes = episodes.filter((ep) => {
+       const epStatus = (ep as any).status;
+       if (epStatus === 'cancelled') return false;
+@@ -3914,7 +3914,7 @@ export function App() {
+     const isVod = defaultOrigin === 'post_live_vod';
+     const defaultClip: Partial<SocialClip> = {
+       id: `clip-${Date.now()}`,
+-      month: selectedMonth || '2026-10',
++      month: (prefillPublishDate && prefillPublishDate.slice(0, 7)) || selectedMonth || '2026-10',
+       clipOrigin: defaultOrigin,
+       episodeId: isAlt ? undefined : ep?.id,
+       programTitle: isAlt ? 'Contenido Alternativo' : (ep?.title || defaultStream.title),
+@@ -3929,14 +3929,14 @@ export function App() {
+       hashtags: '#bambastreaming #bamba #streaming #humor #charla',
+       contentType: isVod ? 'post_live_vod' : 'reel_short',
+       status: 'pending_cut',
+-      scheduledPublishDate: '',
++      scheduledPublishDate: prefillPublishDate || '',
+       notes: '',
+       joacoInstructions: '',
+       driveUrl: '',
+       createdAt: new Date().toISOString()
+     };
+     setEditingClip(defaultClip);
+-    setClipModalTab(isAlt ? 'social_editor' : 'essential');
++    setClipModalTab(isAlt || prefillPublishDate ? 'social_editor' : 'essential');
+     setVidiqTitleSuggestions([]);
+     setShowClipModal(true);
+   };
+@@ -9605,7 +9605,7 @@ export function App() {
+             VISTA: CALENDARIO DE PROGRAMAS Y GESTIÓN DE EMISIONES
+            ========================================================= */}
+         {activeView === 'schedule' && (
+-          <ScheduleView ctx={{ AbsencesManager, AvailabilityRequestsManager, GuestsDirectory, activeView, allMonthShowSlots, availabilityRequests, availabilityResponses, calendarDays, cardCls, conductorAbsences, configuredBroadcastDays, configuredBroadcastTime, configuredMinQuorum, currentDefaultMonth, currentUser, effectiveRole, episodes, getMemberAvatar, handleConvertAvailabilityToEpisode, handleDeleteScheduleEpisode, handleShareEpisode, handleStepMonth, handleSyncAvailabilityAttendance, handleUpdateAvailabilitySummoned, icsIncludeHolidays, isSuperAdminOrProduction, jewishEventsByDate, linkedMember, monthEpisodes, monthJewishEvents, mutedBox, navigateTo, openQuickAttendance, openQuickPlaniModal, openScheduleModal, renderBudgetContent, scheduleFilterType, scheduleSubTab, scheduleViewMode, selectedJewishEvent, selectedMonth, setConductorAbsences, setDirectoryGuests, setIcsIncludeHolidays, setScheduleFilterType, setScheduleSubTab, setScheduleViewMode, setSelectedJewishEvent, setSelectedMonth, setShowAllJewishDates, setShowIcsExportMenu, setShowJewishHolidays, setUsersViewSection, showAllJewishDates, showIcsExportMenu, showJewishHolidays, showToast, sponsors, subText, team, todayStr }} />
++          <ScheduleView ctx={{ AbsencesManager, AvailabilityRequestsManager, GuestsDirectory, activeView, allMonthShowSlots, availabilityRequests, availabilityResponses, calendarDays, cardCls, conductorAbsences, configuredBroadcastDays, configuredBroadcastTime, configuredMinQuorum, currentDefaultMonth, currentUser, effectiveRole, episodes, getMemberAvatar, handleConvertAvailabilityToEpisode, handleDeleteScheduleEpisode, handleShareEpisode, handleStepMonth, handleSyncAvailabilityAttendance, handleUpdateAvailabilitySummoned, icsIncludeHolidays, isSuperAdminOrProduction, jewishEventsByDate, clips, openEditClipModal, openNewClipModal, parseScheduleStringToDateKey, linkedMember, monthEpisodes, monthJewishEvents, mutedBox, navigateTo, openQuickAttendance, openQuickPlaniModal, openScheduleModal, renderBudgetContent, scheduleFilterType, scheduleSubTab, scheduleViewMode, selectedJewishEvent, selectedMonth, setConductorAbsences, setDirectoryGuests, setIcsIncludeHolidays, setScheduleFilterType, setScheduleSubTab, setScheduleViewMode, setSelectedJewishEvent, setSelectedMonth, setShowAllJewishDates, setShowIcsExportMenu, setShowJewishHolidays, setUsersViewSection, showAllJewishDates, showIcsExportMenu, showJewishHolidays, showToast, sponsors, subText, team, todayStr }} />
+         )}
+ 
+         {activeView === 'budget' && (
+diff --git a/src/components/PublishDateInput.tsx b/src/components/PublishDateInput.tsx
+new file mode 100644
+index 0000000..ecffdd6
+--- /dev/null
++++ b/src/components/PublishDateInput.tsx
+@@ -0,0 +1,55 @@
++import React from 'react';
++
++/**
++ * Fecha + hora de publicación de un clip.
++ * Guarda el valor como "YYYY-MM-DD HH:MM" (o "YYYY-MM-DD" sin hora), que el
++ * calendario de Agenda sabe ubicar. Si el clip tenía un texto libre viejo
++ * (ej: "Jueves 15 - 18hs"), lo muestra debajo hasta que se elija una fecha.
++ */
++const ISO_RE = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?/;
++
++export const splitPublishDate = (value?: string): { date: string; time: string; legacy: string } => {
++  const raw = (value || '').trim();
++  const m = raw.match(ISO_RE);
++  if (m) return { date: m[1], time: m[2] || '', legacy: '' };
++  return { date: '', time: '', legacy: raw };
++};
++
++export const joinPublishDate = (date: string, time: string): string =>
++  date ? (time ? `${date} ${time}` : date) : '';
++
++interface Props {
++  value?: string;
++  onChange: (value: string) => void;
++  inputCls: string;
++}
++
++export const PublishDateInput: React.FC<Props> = ({ value, onChange, inputCls }) => {
++  const { date, time, legacy } = splitPublishDate(value);
++  return (
++    <div className="space-y-1">
++      <div className="flex gap-1.5">
++        <input
++          type="date"
++          aria-label="Día de publicación"
++          value={date}
++          onChange={(e) => onChange(joinPublishDate(e.target.value, time))}
++          className={`${inputCls} flex-1 min-w-0`}
++        />
++        <input
++          type="time"
++          aria-label="Hora de publicación"
++          value={time}
++          disabled={!date}
++          onChange={(e) => onChange(joinPublishDate(date, e.target.value))}
++          className={`${inputCls} w-[6.5rem] shrink-0 disabled:opacity-50`}
++        />
++      </div>
++      {legacy && (
++        <p className="text-[11px] text-amber-700 dark:text-amber-300">
++          Antes decía “{legacy}”. Elegí el día para que aparezca en el calendario.
++        </p>
++      )}
++    </div>
++  );
++};
+diff --git a/src/components/views/AppModals.tsx b/src/components/views/AppModals.tsx
+index 12d6c3f..3a9ca8a 100644
+--- a/src/components/views/AppModals.tsx
++++ b/src/components/views/AppModals.tsx
+@@ -1,4 +1,5 @@
+ // @ts-nocheck
++import { PublishDateInput } from '../PublishDateInput';
+ import React, { Suspense } from 'react';
+ import {
+   AlertTriangle,
+@@ -1464,12 +1465,10 @@ export const AppModals: React.FC<AppModalsProps> = ({ ctx }) => {
+                       <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                         Fecha / Hora de Publicación
+                       </label>
+-                      <input
+-                        type="text"
+-                        placeholder="ej: Jueves 15 - 18hs"
+-                        value={editingClip.scheduledPublishDate || ''}
+-                        onChange={(e) => setEditingClip((prev) => (prev ? { ...prev, scheduledPublishDate: e.target.value } : null))}
+-                        className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 focus:outline-none focus:border-bamba-blue"
++                      <PublishDateInput
++                        value={editingClip.scheduledPublishDate}
++                        onChange={(v) => setEditingClip((prev) => (prev ? { ...prev, scheduledPublishDate: v } : null))}
++                        inputCls="px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 focus:outline-none focus:border-bamba-blue"
+                       />
+                     </div>
+ 
+@@ -1969,12 +1968,10 @@ export const AppModals: React.FC<AppModalsProps> = ({ ctx }) => {
+                         <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                           Fecha / Hora Programada
+                         </label>
+-                        <input
+-                          type="text"
+-                          placeholder="ej: Jueves 15 - 18hs"
+-                          value={editingClip.scheduledPublishDate || ''}
+-                          onChange={(e) => setEditingClip((prev) => (prev ? { ...prev, scheduledPublishDate: e.target.value } : null))}
+-                          className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 focus:outline-none focus:border-bamba-blue"
++                        <PublishDateInput
++                          value={editingClip.scheduledPublishDate}
++                          onChange={(v) => setEditingClip((prev) => (prev ? { ...prev, scheduledPublishDate: v } : null))}
++                          inputCls="px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 focus:outline-none focus:border-bamba-blue"
+                         />
+                       </div>
+ 
+@@ -2404,7 +2401,10 @@ export const AppModals: React.FC<AppModalsProps> = ({ ctx }) => {
+                             sub: 'Sin programa al aire',
+                             activeCls: 'border-sky-500 bg-sky-500/10 text-sky-700 dark:text-sky-300 ring-1 ring-sky-500/30'
+                           }
+-                        ].map((opt) => {
++                        ]
++                          // La CM solo agenda contenido (grabación, cobertura, entrevista); el vivo y lo demás es de producción.
++                          .filter((opt) => effectiveRole !== 'cm' || ['recording', 'coverage', 'interview'].includes(opt.id))
++                          .map((opt) => {
+                           const isSelected = (editingEpisode.eventType || 'live') === opt.id;
+                           return (
+                             <button
+diff --git a/src/components/views/ScheduleView.tsx b/src/components/views/ScheduleView.tsx
+index 3de498f..f2769dc 100644
+--- a/src/components/views/ScheduleView.tsx
++++ b/src/components/views/ScheduleView.tsx
+@@ -111,9 +111,80 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ ctx }) => {
+     sponsors,
+     subText,
+     team,
+-    todayStr
++    todayStr,
++    clips,
++    openEditClipModal,
++    openNewClipModal,
++    parseScheduleStringToDateKey
+   } = ctx;
+ 
++  // ── Programación de contenidos en el Calendario ─────────────────────────
++  // La CM agenda grabaciones/coberturas/entrevistas y programa publicaciones;
++  // todo el equipo ve en cada día qué se graba, quién tiene que estar y qué sale.
++  const CONTENT_EVENT_TYPES = ['recording', 'coverage', 'interview'];
++  const isProdRole = effectiveRole === 'superadmin' || effectiveRole === 'production';
++  const canScheduleContent = isProdRole || effectiveRole === 'cm';
++  const canProgramPublications = canScheduleContent || effectiveRole === 'editor';
++  const isEpisodeReadOnlyForMe = (ep: Episode) => {
++    if (effectiveRole === 'cm') return !CONTENT_EVENT_TYPES.includes(ep.eventType || 'live');
++    return effectiveRole === 'conductor' || effectiveRole === 'editor';
++  };
++
++  const CLIP_FORMAT_ICON: Record<string, string> = {
++    reel_short: '📱',
++    tiktok: '🎵',
++    youtube_clip: '📺',
++    story: '⚡',
++    post_live_vod: '🎞️'
++  };
++  const CLIP_STATUS_LABEL: Record<string, string> = {
++    pending_cut: 'Por cortar',
++    editing: 'En edición',
++    ready_to_publish: 'Listo',
++    published: 'Publicado'
++  };
++  const clipTitle = (c: any) => c.proposedTitle || c.hook || c.programTitle || 'Clip sin título';
++
++  const publicationsByDate: Record<string, { clip: any; time: string }[]> = {};
++  if (typeof parseScheduleStringToDateKey === 'function') {
++    for (const clip of (clips || []) as any[]) {
++      const key = parseScheduleStringToDateKey(clip.scheduledPublishDate, clip.month || selectedMonth);
++      if (!key || !/^\d{4}-\d{2}-\d{2}T/.test(key)) continue;
++      const dateKey = key.slice(0, 10);
++      const hhmm = key.slice(11, 16);
++      (publicationsByDate[dateKey] ||= []).push({ clip, time: hhmm === '00:00' ? '' : hhmm });
++    }
++    Object.values(publicationsByDate).forEach((list) => list.sort((a, b) => a.time.localeCompare(b.time)));
++  }
++
++  const peopleForEpisode = (ep: Episode) => {
++    const ids = Array.from(
++      new Set([...(ep.tableSeating || []).filter(Boolean), ...(ep.attendeeIds || [])] as string[])
++    );
++    return ids.map((id) => {
++      const m = (team || []).find((t: any) => t.id === id);
++      return {
++        id,
++        name: m?.name || 'Integrante',
++        avatar: typeof getMemberAvatar === 'function' ? getMemberAvatar(id) : undefined,
++        confirmed: (ep.confirmedMemberIds || []).includes(id)
++      };
++    });
++  };
++
++  const [selectedCalDay, setSelectedCalDay] = React.useState<string | null>(
++    todayStr && selectedMonth && todayStr.startsWith(selectedMonth) ? todayStr : null
++  );
++  const dayPanelRef = React.useRef<HTMLDivElement | null>(null);
++  const selectCalendarDay = (dateStr: string) => {
++    setSelectedCalDay(dateStr);
++    if (typeof window !== 'undefined' && window.innerWidth < 640) {
++      requestAnimationFrame(() => dayPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
++    }
++  };
++  const openNewContentRecording = (dateStr: string) =>
++    openScheduleModal(dateStr, false, true, 'general', { eventType: 'recording' });
++
+   return (
+           <div className="space-y-6">
+             {/* Sub-tab de Navegación: Mobile Dropdown UX + Desktop Tabs */}
+@@ -1395,23 +1466,16 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ ctx }) => {
+                         const hasFullYomTov = dayJewishEvents.some((e) => e.tier === 'yom_tov');
+                         const isToday = day.isToday;
+                         const isTuesday = day.isTuesday;
++                        const dayPubs = publicationsByDate[day.dateStr] || [];
+ 
+                         return (
+                           <div
+                             key={day.dateStr}
+-                            onClick={() => {
+-                              if (dayEpisodes.length > 0) {
+-                                openScheduleModal(
+-                                  dayEpisodes[0],
+-                                  effectiveRole === 'conductor' || effectiveRole === 'cm' || effectiveRole === 'editor',
+-                                  false,
+-                                  'general'
+-                                );
+-                              } else if (effectiveRole === 'superadmin' || effectiveRole === 'production') {
+-                                openScheduleModal(day.dateStr, false, false, 'general');
+-                              }
+-                            }}
++                            onClick={() => selectCalendarDay(day.dateStr)}
++                            aria-pressed={selectedCalDay === day.dateStr}
+                             className={`min-h-[75px] sm:min-h-[115px] p-1.5 sm:p-2.5 rounded-xl sm:rounded-2xl border transition flex flex-col justify-between cursor-pointer group ${
++                              selectedCalDay === day.dateStr ? 'ring-2 ring-bamba-blue dark:ring-bamba-yellow ring-offset-1 ring-offset-white dark:ring-offset-slate-950 ' : ''
++                            }${
+                               isToday
+                                 ? 'border-rose-500 bg-rose-500/5 shadow-2xs'
+                                 : hasFullYomTov
+@@ -1528,7 +1592,14 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ ctx }) => {
+ 
+                                   {/* Desktop Detailed Badge */}
+                                   <div
+-                                    className={`hidden sm:block p-1 sm:p-1.5 rounded-lg sm:rounded-xl border text-[11px] sm:text-xs font-bold transition truncate ${
++                                    role="button"
++                                    tabIndex={0}
++                                    onClick={(e) => {
++                                      e.stopPropagation();
++                                      setSelectedCalDay(day.dateStr);
++                                      openScheduleModal(ep, isEpisodeReadOnlyForMe(ep), false, 'general');
++                                    }}
++                                    className={`hidden sm:block cursor-pointer hover:brightness-110 p-1 sm:p-1.5 rounded-lg sm:rounded-xl border text-[11px] sm:text-xs font-bold transition truncate ${
+                                       (ep.eventType || 'live') === 'live' && (ep.status === 'live' || isToday)
+                                         ? 'bg-rose-500 text-white border-rose-500 animate-pulse'
+                                         : ep.status === 'completed'
+@@ -1549,6 +1620,12 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ ctx }) => {
+                                       {ep.eventType === 'recording' ? '🎬 ' : ep.eventType === 'coverage' ? '📸 ' : ep.eventType === 'interview' ? '🎙️ ' : ep.eventType === 'rest' ? '🏖️ ' : ''}
+                                       {ep.title}
+                                     </div>
++                                    {CONTENT_EVENT_TYPES.includes(ep.eventType || 'live') && peopleForEpisode(ep).length > 0 && (
++                                      <div className="text-[11px] opacity-90 truncate flex items-center gap-0.5">
++                                        <Users className="w-3 h-3 shrink-0" />
++                                        {peopleForEpisode(ep).length} convocados
++                                      </div>
++                                    )}
+                                     {ep.eventType === 'coverage' || ep.eventType === 'meeting' ? (
+                                       (ep.conductorPlanningUrl || ep.prodPlanningUrl || ep.planningUrl) && (
+                                         <div className="text-[11px] opacity-90 truncate flex items-center gap-0.5">
+@@ -1578,6 +1655,48 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ ctx }) => {
+                                 </React.Fragment>
+                               ))}
+ 
++                              {dayPubs.length > 0 && (
++                                <>
++                                  {/* Mobile: contador de publicaciones */}
++                                  <div className="sm:hidden flex justify-center">
++                                    <span
++                                      className="min-w-[1.25rem] h-4 px-1 rounded-full bg-fuchsia-500 text-white text-[11px] font-bold leading-4 text-center"
++                                      title={`${dayPubs.length} publicación(es)`}
++                                    >
++                                      {dayPubs.length}
++                                    </span>
++                                  </div>
++                                  {/* Desktop: chips de publicación */}
++                                  {dayPubs.slice(0, 2).map(({ clip, time }) => (
++                                    <div
++                                      key={clip.id}
++                                      role="button"
++                                      tabIndex={0}
++                                      onClick={(e) => {
++                                        e.stopPropagation();
++                                        setSelectedCalDay(day.dateStr);
++                                        openEditClipModal?.(clip);
++                                      }}
++                                      title={`${clipTitle(clip)}${time ? ` · ${time} hs` : ''} · ${CLIP_STATUS_LABEL[clip.status] || ''}`}
++                                      className={`hidden sm:flex items-center gap-1 px-1.5 py-0.5 rounded-lg border text-[11px] font-semibold truncate cursor-pointer transition ${
++                                        clip.status === 'published'
++                                          ? 'bg-fuchsia-500/10 text-fuchsia-800/70 dark:text-fuchsia-300/70 border-fuchsia-400/30 line-through decoration-fuchsia-400/60'
++                                          : 'bg-fuchsia-500/15 text-fuchsia-800 dark:text-fuchsia-200 border-fuchsia-400/50 hover:bg-fuchsia-500/25'
++                                      }`}
++                                    >
++                                      <span className="shrink-0">{CLIP_FORMAT_ICON[clip.contentType] || '📱'}</span>
++                                      {time && <span className="font-mono-num shrink-0">{time}</span>}
++                                      <span className="truncate">{clipTitle(clip)}</span>
++                                    </div>
++                                  ))}
++                                  {dayPubs.length > 2 && (
++                                    <div className="hidden sm:block text-[11px] font-semibold text-fuchsia-700 dark:text-fuchsia-300">
++                                      +{dayPubs.length - 2} más
++                                    </div>
++                                  )}
++                                </>
++                              )}
++
+                               {dayEpisodes.length === 0 && isTuesday && (
+                                 <div className="text-[11px] sm:text-[11px] text-bamba-blue dark:text-bamba-yellow font-semibold opacity-60 group-hover:opacity-100 hidden sm:block truncate">
+                                   + Agendar Martes
+@@ -1587,12 +1706,14 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ ctx }) => {
+ 
+                             {/* Botón para sumar actividad en cualquier día (para producción y admin) */}
+                             <div className="flex justify-end">
+-                              {(effectiveRole === 'superadmin' || effectiveRole === 'production') && (
++                              {canScheduleContent && (
+                                 <button aria-label={`Agendar nueva actividad para el ${day.dateStr}`}
+                                   type="button"
+                                   onClick={(e) => {
+                                     e.stopPropagation();
+-                                    openScheduleModal(day.dateStr, false, true);
++                                    setSelectedCalDay(day.dateStr);
++                                    if (isProdRole) openScheduleModal(day.dateStr, false, true);
++                                    else openNewContentRecording(day.dateStr);
+                                   }}
+                                   className={`w-5 h-5 sm:w-6 sm:h-6 rounded-lg ${mutedBox} hover:border-bamba-blue flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-bamba-blue dark:hover:text-bamba-yellow cursor-pointer transition`}
+                                   title={`Agendar nueva actividad para el ${day.dateStr}`}
+@@ -1606,6 +1727,200 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ ctx }) => {
+                       })}
+                     </div>
+ 
++                    {/* Detalle del día: qué se graba, quién tiene que estar y qué se publica */}
++                    {(() => {
++                      const panelDay =
++                        selectedCalDay && selectedMonth && selectedCalDay.startsWith(selectedMonth) ? selectedCalDay : null;
++                      if (!panelDay) {
++                        return (
++                          <div ref={dayPanelRef} className={`rounded-2xl p-4 text-center text-sm ${mutedBox} text-slate-500 dark:text-slate-400`}>
++                            Tocá un día para ver qué se graba, quién tiene que estar y qué se publica.
++                          </div>
++                        );
++                      }
++                      const dayEps = episodes
++                        .filter((ep) => ep.date === panelDay)
++                        .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
++                      const pubs = publicationsByDate[panelDay] || [];
++                      const dayLabel = new Date(`${panelDay}T12:00:00`).toLocaleDateString('es-AR', {
++                        weekday: 'long',
++                        day: 'numeric',
++                        month: 'long'
++                      });
++                      const typeMeta: Record<string, { label: string; stripe: string; icon: string }> = {
++                        live: { label: 'Vivo', stripe: 'bg-bamba-blue', icon: '🔴' },
++                        recording: { label: 'Grabación', stripe: 'bg-purple-600', icon: '🎬' },
++                        coverage: { label: 'Cobertura', stripe: 'bg-teal-600', icon: '📸' },
++                        interview: { label: 'Entrevista', stripe: 'bg-amber-600', icon: '🎙️' },
++                        meeting: { label: 'Reunión', stripe: 'bg-blue-500', icon: '📋' },
++                        rest: { label: 'Sin programa', stripe: 'bg-sky-400', icon: '🏖️' }
++                      };
++
++                      return (
++                        <div
++                          ref={dayPanelRef}
++                          className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/50 p-4 sm:p-5 space-y-4 scroll-mt-24 animate-rise"
++                        >
++                          <div className="flex flex-wrap items-end justify-between gap-3">
++                            <div>
++                              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
++                                {panelDay === todayStr ? 'Hoy' : 'Día seleccionado'}
++                              </p>
++                              <h3 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white first-letter:uppercase">
++                                {dayLabel}
++                              </h3>
++                            </div>
++                            <div className="grid grid-cols-2 sm:flex gap-2 w-full sm:w-auto">
++                              {canScheduleContent && (
++                                <button
++                                  type="button"
++                                  onClick={() => openNewContentRecording(panelDay)}
++                                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-full bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold transition"
++                                >
++                                  <Plus className="w-3.5 h-3.5 shrink-0" /> <span className="sm:hidden">Grabación</span><span className="hidden sm:inline">Agendar grabación</span>
++                                </button>
++                              )}
++                              {canProgramPublications && typeof openNewClipModal === 'function' && (
++                                <button
++                                  type="button"
++                                  onClick={() => openNewClipModal(undefined, 'youtube_stream', panelDay)}
++                                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-full bg-fuchsia-600 hover:bg-fuchsia-700 text-white text-xs font-bold transition"
++                                >
++                                  <Plus className="w-3.5 h-3.5 shrink-0" /> <span className="sm:hidden">Publicación</span><span className="hidden sm:inline">Programar publicación</span>
++                                </button>
++                              )}
++                            </div>
++                          </div>
++
++                          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
++                            {/* Qué se graba */}
++                            <section className="space-y-2 min-w-0">
++                              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
++                                <Mic className="w-3.5 h-3.5" /> Qué se graba
++                              </h4>
++                              {dayEps.length === 0 ? (
++                                <p className={`rounded-xl p-3 text-sm ${mutedBox} text-slate-500 dark:text-slate-400`}>
++                                  Nada agendado este día.
++                                </p>
++                              ) : (
++                                dayEps.map((ep) => {
++                                  const meta = typeMeta[ep.eventType || 'live'] || typeMeta.live;
++                                  const people = peopleForEpisode(ep);
++                                  const confirmed = people.filter((p) => p.confirmed).length;
++                                  return (
++                                    <button
++                                      key={ep.id}
++                                      type="button"
++                                      onClick={() => openScheduleModal(ep, isEpisodeReadOnlyForMe(ep), false, 'general')}
++                                      className="relative w-full text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 pl-4 overflow-hidden hover:border-bamba-blue/50 transition"
++                                    >
++                                      <span className={`absolute left-0 inset-y-0 w-1 ${meta.stripe}`} />
++                                      <div className="flex items-start justify-between gap-2">
++                                        <div className="min-w-0">
++                                          <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
++                                            {meta.icon} {meta.label}
++                                            {ep.eventType !== 'rest' && ep.startTime
++                                              ? ` · ${ep.startTime}${ep.endTime ? ` – ${ep.endTime}` : ''} hs`
++                                              : ''}
++                                          </p>
++                                          <p className="font-bold text-sm text-slate-900 dark:text-white line-clamp-2">{ep.title}</p>
++                                          {ep.location && (
++                                            <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1 truncate">
++                                              <MapPin className="w-3 h-3 shrink-0" /> {ep.location}
++                                            </p>
++                                          )}
++                                        </div>
++                                        {people.length > 0 && (
++                                          <span className="shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
++                                            {confirmed}/{people.length} confirmados
++                                          </span>
++                                        )}
++                                      </div>
++                                      {people.length > 0 ? (
++                                        <div className="mt-2 flex flex-wrap gap-1.5">
++                                          {people.map((p) => (
++                                            <span
++                                              key={p.id}
++                                              className={`inline-flex items-center gap-1 pl-0.5 pr-2 py-0.5 rounded-full text-xs font-semibold border ${
++                                                p.confirmed
++                                                  ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-800 dark:text-emerald-200'
++                                                  : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
++                                              }`}
++                                              title={p.confirmed ? `${p.name} confirmó` : `${p.name} sin confirmar`}
++                                            >
++                                              {p.avatar ? (
++                                                <img src={p.avatar} alt="" className="w-5 h-5 rounded-full object-cover" />
++                                              ) : (
++                                                <span className="w-5 h-5 rounded-full bg-bamba-blue/15 text-bamba-blue dark:text-bamba-yellow text-[11px] font-bold flex items-center justify-center">
++                                                  {p.name.charAt(0)}
++                                                </span>
++                                              )}
++                                              {p.name.split(' ')[0]}
++                                              {p.confirmed && <CheckCircle2 className="w-3 h-3" />}
++                                            </span>
++                                          ))}
++                                        </div>
++                                      ) : (
++                                        ep.eventType !== 'rest' && (
++                                          <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">
++                                            Todavía no hay nadie convocado.
++                                          </p>
++                                        )
++                                      )}
++                                    </button>
++                                  );
++                                })
++                              )}
++                            </section>
++
++                            {/* Qué se publica */}
++                            <section className="space-y-2 min-w-0">
++                              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
++                                <Radio className="w-3.5 h-3.5" /> Qué se publica
++                              </h4>
++                              {pubs.length === 0 ? (
++                                <p className={`rounded-xl p-3 text-sm ${mutedBox} text-slate-500 dark:text-slate-400`}>
++                                  Sin publicaciones programadas.
++                                </p>
++                              ) : (
++                                pubs.map(({ clip, time }) => (
++                                  <button
++                                    key={clip.id}
++                                    type="button"
++                                    onClick={() => openEditClipModal?.(clip)}
++                                    className="relative w-full text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 pl-4 overflow-hidden hover:border-fuchsia-400/60 transition flex items-center gap-3"
++                                  >
++                                    <span className="absolute left-0 inset-y-0 w-1 bg-fuchsia-500" />
++                                    <span className="w-10 text-center shrink-0">
++                                      <span className="block text-lg leading-none">{CLIP_FORMAT_ICON[clip.contentType] || '📱'}</span>
++                                      <span className="block font-mono-num text-[11px] font-bold text-slate-600 dark:text-slate-300 mt-1">
++                                        {time || '—'}
++                                      </span>
++                                    </span>
++                                    <span className="min-w-0 flex-1">
++                                      <span className="block font-bold text-sm text-slate-900 dark:text-white line-clamp-2">{clipTitle(clip)}</span>
++                                      <span className="block text-xs text-slate-500 dark:text-slate-400 truncate">{clip.programTitle}</span>
++                                    </span>
++                                    <span
++                                      className={`shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-full ${
++                                        clip.status === 'published'
++                                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
++                                          : clip.status === 'ready_to_publish'
++                                          ? 'bg-bamba-blue/10 text-bamba-blue dark:text-bamba-yellow'
++                                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
++                                      }`}
++                                    >
++                                      {CLIP_STATUS_LABEL[clip.status] || clip.status}
++                                    </span>
++                                  </button>
++                                ))
++                              )}
++                            </section>
++                          </div>
++                        </div>
++                      );
++                    })()}
++
+                     {/* Leyenda del Calendario */}
+                     <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+                       <div className="flex flex-wrap items-center gap-3">
+@@ -1633,6 +1948,10 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ ctx }) => {
+                           <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                           <span>Realizado</span>
+                         </span>
++                        <span className="flex items-center gap-1.5">
++                          <span className="w-2.5 h-2.5 rounded-full bg-fuchsia-500" />
++                          <span>Publicación</span>
++                        </span>
+                         {showJewishHolidays && (
+                           <>
+                             <span className="flex items-center gap-1.5">
+@@ -1647,7 +1966,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({ ctx }) => {
+                         )}
+                       </div>
+                       <span className="text-xs text-slate-500 dark:text-slate-400">
+-                        💡 Tocá cualquier día para agendar o una festividad para ver detalles
++                        💡 Tocá un día para ver qué se graba, quién va y qué se publica
+                       </span>
+                     </div>
+                   </div>
+-- 
+2.43.0
+
+
+From 697bd184139547757237970a72999e97774030a1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 21:52:51 +0000
+Subject: [PATCH 3/3] =?UTF-8?q?chore:=20versi=C3=B3n=20v212?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0185UQBnsRmVc1PK5YDazNES
+---
+ public/sw.js | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/public/sw.js b/public/sw.js
+index cc4bbc8..0a79043 100644
+--- a/public/sw.js
++++ b/public/sw.js
+@@ -1,5 +1,5 @@
+ // Bamba Streaming - Official Service Worker for Web Push & PWA Notifications
+-const CACHE_NAME = 'bamba-sw-v211';
++const CACHE_NAME = 'bamba-sw-v212';
+ 
+ // Esperamos confirmación explícita del usuario (SKIP_WAITING) antes de activar
+ // una nueva versión cuando ya hay un SW activo controlando la app.
+-- 
+2.43.0
+
