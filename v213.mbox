@@ -1,0 +1,1376 @@
+From feecc3850b5230cf88a6322ca3041891e68fcb25 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 23:17:43 +0000
+Subject: [PATCH] =?UTF-8?q?feat(ui):=20v213=20=E2=80=94=20formulario=20de?=
+ =?UTF-8?q?=20actividad,=20Presupuesto=20y=20Finanzas=20redise=C3=B1ados?=
+ =?UTF-8?q?=20(+=20test=20de=20reglas=20de=20sponsors)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0185UQBnsRmVc1PK5YDazNES
+---
+ public/sw.js                          |   2 +-
+ rules-tests/firestore.rules.test.ts   |  32 +-
+ scripts/seed-preview.mjs              |   2 +
+ src/App.tsx                           | 459 ++++++++++----------------
+ src/components/views/AppModals.tsx    | 149 +++++----
+ src/components/views/FinancesView.tsx | 105 ++++--
+ 6 files changed, 369 insertions(+), 380 deletions(-)
+
+diff --git a/public/sw.js b/public/sw.js
+index 0a79043..0db429d 100644
+--- a/public/sw.js
++++ b/public/sw.js
+@@ -1,5 +1,5 @@
+ // Bamba Streaming - Official Service Worker for Web Push & PWA Notifications
+-const CACHE_NAME = 'bamba-sw-v212';
++const CACHE_NAME = 'bamba-sw-v213';
+ 
+ // Esperamos confirmación explícita del usuario (SKIP_WAITING) antes de activar
+ // una nueva versión cuando ya hay un SW activo controlando la app.
+diff --git a/rules-tests/firestore.rules.test.ts b/rules-tests/firestore.rules.test.ts
+index 267d091..5864190 100644
+--- a/rules-tests/firestore.rules.test.ts
++++ b/rules-tests/firestore.rules.test.ts
+@@ -11,7 +11,7 @@ import {
+   initializeTestEnvironment,
+   type RulesTestEnvironment
+ } from '@firebase/rules-unit-testing';
+-import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs } from 'firebase/firestore';
++import { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, serverTimestamp } from 'firebase/firestore';
+ 
+ let env: RulesTestEnvironment;
+ 
+@@ -140,6 +140,36 @@ describe('episodes (la CM agenda contenido)', () => {
+   });
+ });
+ 
++describe('sponsors', () => {
++  const sponsor = {
++    id: 'sp-new',
++    name: 'Nuevo sponsor',
++    contactName: '',
++    phone: '',
++    email: '',
++    type: 'fixed',
++    amount: 100000,
++    status: 'active',
++    pntMentionsPerShow: 1,
++    notes: '',
++    createdAt: NOW
++  };
++
++  it('el admin puede crear un sponsor con datos de auditoría (como guarda la app)', async () => {
++    await assertSucceeds(
++      setDoc(doc(ctx('admin'), 'sponsors', 'sp-new'), {
++        ...sponsor,
++        updatedAt: serverTimestamp(),
++        updatedBy: { uid: 'u-admin', name: 'Admin', role: 'superadmin' }
++      })
++    );
++  });
++
++  it('producción y conductores no pueden crear sponsors', async () => {
++    await assertFails(setDoc(doc(ctx('ana'), 'sponsors', 'sp-x'), sponsor));
++  });
++});
++
+ describe('team_members (alias/CBU)', () => {
+   it('una persona aprobada puede editar su propio alias', async () => {
+     await assertSucceeds(updateDoc(doc(ctx('ana'), 'team_members', 'm-ana'), { aliasCbu: 'nuevo.alias', updatedAt: NOW }));
+diff --git a/scripts/seed-preview.mjs b/scripts/seed-preview.mjs
+index 23738d5..a294939 100644
+--- a/scripts/seed-preview.mjs
++++ b/scripts/seed-preview.mjs
+@@ -130,6 +130,8 @@ await env.withSecurityRulesDisabled(async (ctx) => {
+   const txs = [
+     { id: 'tx-1', type: 'income', category: 'Sponsors', description: 'Café Shalom — mensual', amount: 350000, status: 'paid', relatedSponsorId: 'sp-1', relatedPersonId: '' },
+     { id: 'tx-2', type: 'expense', category: 'Estudio', description: 'Alquiler de estudio', amount: 180000, status: 'paid', relatedSponsorId: '', relatedPersonId: '' },
++    { id: 'tx-4', type: 'payroll', category: 'Honorarios', description: 'Honorarios noviembre', amount: 400000, status: 'paid', relatedSponsorId: '', relatedPersonId: 'm-cami', personName: 'Cami CM', referenceCode: 'cami.bamba', receiptUrl: 'https://example.com/recibo.pdf' },
++    { id: 'tx-5', type: 'payroll', category: 'Honorarios', description: '4 programas', amount: 180000, status: 'paid', relatedSponsorId: '', relatedPersonId: 'm-ari', personName: 'Ari Levy', referenceCode: 'ari.bamba' },
+     { id: 'tx-3', type: 'reimbursement', category: 'Transporte', description: 'Uber al estudio', amount: 8500, status: 'pending', relatedSponsorId: '', relatedPersonId: 'm-dani', userId: uids.conductor, personName: 'Dani Conductor' }
+   ];
+   for (const t of txs) await setDoc(doc(db, 'transactions', t.id), { date: ymd(addDays(-3)), paymentMonth: month, createdAt: now, ...t });
+diff --git a/src/App.tsx b/src/App.tsx
+index 635a60a..55793b5 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -7699,10 +7699,13 @@ export function App() {
+   const renderPaymentsTable = () => {
+     const displayedPayrollHistory = showAllMonthsReceipts ? payrollHistoryAll : monthPayrollHistory;
+     return (
+-    <div className={`p-4 sm:p-6 rounded-2xl ${cardCls} space-y-4`}>
++    <div className={`p-5 sm:p-6 rounded-3xl ${cardCls} space-y-4`}>
+       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+         <div>
+-          <h3 className="text-base font-bold tracking-tight">
++          <span className="text-xs font-bold uppercase tracking-[0.12em] text-bamba-blue dark:text-bamba-yellow">
++            Transferencias
++          </span>
++          <h3 className="text-lg font-extrabold tracking-tight">
+             Pagos y Comprobantes ({displayedPayrollHistory.length})
+           </h3>
+           <p className={`text-xs ${subText}`}>
+@@ -7712,13 +7715,13 @@ export function App() {
+           </p>
+         </div>
+ 
+-        <div className="flex items-center gap-1.5 self-start sm:self-auto bg-slate-100 dark:bg-slate-800/90 p-1 rounded-xl border border-slate-200/80 dark:border-slate-700">
++        <div className="flex items-center gap-1.5 self-start sm:self-auto bg-slate-100 dark:bg-slate-800/90 p-1 rounded-full border border-slate-200/80 dark:border-slate-700">
+           <button
+             type="button"
+             onClick={() => setShowAllMonthsReceipts(false)}
+-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
++            className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+               !showAllMonthsReceipts
+-                ? 'bg-bamba-blue text-white shadow-2xs'
++                ? 'bg-bamba-blue text-white shadow-2xs rounded-full'
+                 : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+             }`}
+           >
+@@ -7727,9 +7730,9 @@ export function App() {
+           <button
+             type="button"
+             onClick={() => setShowAllMonthsReceipts(true)}
+-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
++            className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+               showAllMonthsReceipts
+-                ? 'bg-bamba-blue text-white shadow-2xs'
++                ? 'bg-bamba-blue text-white shadow-2xs rounded-full'
+                 : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+             }`}
+           >
+@@ -7760,7 +7763,7 @@ export function App() {
+               return (
+                 <div
+                   key={tx.id}
+-                  className={`p-3.5 rounded-xl ${mutedBox} space-y-2.5`}
++                  className="relative overflow-hidden p-3.5 pl-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5 border-l-4 border-l-emerald-500"
+                 >
+                   <div className="flex items-start justify-between gap-2">
+                     <div className="min-w-0">
+@@ -7774,13 +7777,13 @@ export function App() {
+                       </div>
+                       <div className={`text-xs ${subText} flex flex-wrap items-center gap-1.5 mt-1`}>
+                         {person && <span>{ROLE_LABELS[person.role]} •</span>}
+-                        <span className="font-mono-num">Transf: {tx.date}</span>
++                        <span className="tabular-nums">Transf: {tx.date}</span>
+                         <span className="px-1.5 py-0.5 rounded bg-bamba-blue/10 text-bamba-blue dark:bg-bamba-yellow/15 dark:text-bamba-yellow font-bold text-xs">
+                           Período: {getMonthLabel(imputedMonth)}
+                         </span>
+                       </div>
+                     </div>
+-                    <div className="font-mono-num font-bold text-sm text-emerald-600 dark:text-emerald-400 shrink-0">
++                    <div className="tabular-nums font-bold text-sm text-emerald-600 dark:text-emerald-400 shrink-0">
+                       {formatARS(tx.amount)}
+                     </div>
+                   </div>
+@@ -7788,7 +7791,7 @@ export function App() {
+                   <div className={`text-xs ${subText} leading-relaxed`}>
+                     {tx.description}
+                     {(tx.referenceCode || person?.aliasCbu) && (
+-                      <div className="font-mono-num text-xs mt-0.5 opacity-80">
++                      <div className="tabular-nums text-xs mt-0.5 opacity-80">
+                         Ref: {tx.referenceCode || person?.aliasCbu}
+                       </div>
+                     )}
+@@ -7867,7 +7870,7 @@ export function App() {
+                       key={tx.id}
+                       className="hover:bg-slate-50/80 dark:hover:bg-slate-800/30 transition"
+                     >
+-                      <td className={`py-3 px-3 font-mono-num text-xs whitespace-nowrap ${subText}`}>
++                      <td className={`py-3 px-3 tabular-nums text-xs whitespace-nowrap ${subText}`}>
+                         {tx.date}
+                       </td>
+                       <td className="py-3 px-3 whitespace-nowrap">
+@@ -7891,10 +7894,10 @@ export function App() {
+                       <td className={`py-3 px-3 text-xs ${subText}`}>
+                         {tx.description}
+                       </td>
+-                      <td className="py-3 px-3 font-mono-num text-xs">
++                      <td className="py-3 px-3 tabular-nums text-xs">
+                         {tx.referenceCode || person?.aliasCbu || '—'}
+                       </td>
+-                      <td className="py-3 px-3 font-mono-num font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
++                      <td className="py-3 px-3 tabular-nums font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                         {formatARS(tx.amount)}
+                       </td>
+                       <td className="py-3 px-3">
+@@ -8018,7 +8021,7 @@ export function App() {
+     const donutCircumference = 2 * Math.PI * donutRadius;
+     let donutOffset = 0;
+ 
+-    // 3. Datos para Barras Comparativas (Planificado vs. Caja Real)
++    // 3. Datos para Barras Comparativas (Planificado vs. caja real)
+     const comparisonMax = Math.max(
+       totalInflow,
+       collectedSponsors,
+@@ -8065,245 +8068,141 @@ export function App() {
+     return (
+     <div className="space-y-5 sm:space-y-6">
+       {/* =========================================================
+-          BLOQUE 1: CABECERA EJECUTIVA & TERMÓMETRO DE COBERTURA
++          BLOQUE 1: TARJETA PROTAGONISTA — COSTO DEL MES Y COBERTURA
+          ========================================================= */}
+-      <div className={`p-4 sm:p-6 rounded-3xl ${cardCls} space-y-5 border border-slate-200 dark:border-slate-800 shadow-xs`}>
+-        {/* Fila superior: Mes, martes y selector de escenario */}
+-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+-          <div className="space-y-1.5">
+-            <div className="flex flex-wrap items-center gap-2">
+-              <h2 className="text-base sm:text-lg font-bold tracking-tight">
+-                Presupuesto de {getMonthLabel(selectedMonth)}
+-              </h2>
+-              <span className="px-2 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+-                Proyección estimada
++      <div className="relative overflow-hidden rounded-[2rem] p-5 sm:p-7 text-white shadow-2xl shadow-bamba-blue/25 bg-[radial-gradient(120%_90%_at_100%_0%,#2D5096_0%,#16295A_40%,#0A0F1D_80%)] animate-rise">
++        <div className="absolute -top-20 -right-16 w-64 h-64 rounded-full bg-bamba-yellow/15 blur-3xl pointer-events-none" />
++        <div className="relative space-y-6">
++          {/* Mes + escenario de emisiones */}
++          <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
++            <div className="space-y-1">
++              <span className="text-xs font-bold uppercase tracking-[0.12em] text-bamba-yellow">
++                Costo proyectado · {getMonthLabel(selectedMonth)}
+               </span>
+-            </div>
+-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+-              <span className={subText}>
+-                {plannedShowsPerMonth} {plannedShowsPerMonth === 1 ? 'emisión estimada' : 'emisiones estimadas'}
+-                {monthTuesdays.shortLabels.length > 0 ? ' · Martes del mes:' : ''}
+-              </span>
+-              {monthTuesdays.shortLabels.map((lbl) => (
+-                <span
+-                  key={lbl}
+-                  className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono-num text-xs font-semibold"
+-                >
+-                  {lbl}
+-                </span>
+-              ))}
+-            </div>
+-          </div>
+-
+-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+-            <button
+-              type="button"
+-              onClick={() => setCustomShowsOverride(null)}
+-              className={`px-3 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+-                customShowsOverride === null
+-                  ? 'bg-bamba-blue text-white border-bamba-blue'
+-                  : `${mutedBox} hover:border-slate-300`
+-              }`}
+-            >
+-              Automático ({monthTuesdays.count} martes)
+-            </button>
+-            {[
+-              { count: 4, label: '4 Martes' },
+-              { count: 5, label: '5 Martes' },
+-              { count: 8, label: '8 Prog.' }
+-            ].map((opt) => (
+-              <button
+-                type="button"
+-                key={opt.count}
+-                onClick={() => setCustomShowsOverride(opt.count)}
+-                className={`px-3 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+-                  customShowsOverride === opt.count
+-                    ? 'bg-bamba-blue text-white border-bamba-blue'
+-                    : `${mutedBox} hover:border-slate-300`
+-                }`}
+-              >
+-                {opt.label}
+-              </button>
+-            ))}
+-          </div>
+-        </div>
+-
+-        {/* Termómetro de Cobertura (Break-Even) */}
+-        <div className={`p-4 rounded-2xl ${mutedBox} space-y-3`}>
+-          <div className="flex flex-wrap items-center justify-between gap-2">
+-            <div>
+-              <div className="text-xs font-bold text-slate-900 dark:text-white">
+-                Termómetro de Cobertura (Punto de Equilibrio)
+-              </div>
+-              <div className={`text-xs ${subText}`}>
+-                Cobertura de sponsors frente al Costo Proyectado ({formatARS(projectedTotalMonthlyCost)})
++              <div className="text-4xl sm:text-5xl font-extrabold tracking-tight tabular-nums">
++                {formatARS(projectedTotalMonthlyCost)}
+               </div>
++              <p className="text-sm text-blue-100/80 tabular-nums">
++                {formatARS(unitCostPerEpisodeAllIn)} por emisión · {plannedShowsPerMonth}{' '}
++                {plannedShowsPerMonth === 1 ? 'emisión' : 'emisiones'} · pagado hasta hoy {formatARS(actualPaidMonthlyOutflow)}
++              </p>
+             </div>
+-            {deficitToCover === 0 ? (
+-              <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 font-mono-num tabular-nums">
+-                ✓ Equilibrio cubierto (+{formatARS(surplusOverProjected)})
+-              </span>
+-            ) : (
+-              <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/25 font-mono-num tabular-nums">
+-                Faltan {formatARS(deficitToCover)} ({deficitOfBudgetPct}%) para cubrir
+-              </span>
+-            )}
+-          </div>
+-
+-          {/* Barra segmentada */}
+-          <div
+-            className="w-full h-3.5 rounded-full bg-slate-200/90 dark:bg-slate-800 overflow-hidden flex shadow-inner"
+-            role="img"
+-            aria-label={`Cobrado ${collectedOfBudgetPct}%, pautado por cobrar ${pendingOfBudgetPct}%, déficit ${deficitOfBudgetPct}%`}
+-          >
+-            {barCollectedWidth > 0 && (
+-              <div
+-                className="h-full bg-emerald-500 transition-all duration-300"
+-                style={{ width: `${barCollectedWidth}%` }}
+-                title={`Cobrado en caja: ${formatARS(collectedSponsors)} (${collectedOfBudgetPct}%)`}
+-              />
+-            )}
+-            {barPendingWidth > 0 && (
+-              <div
+-                className="h-full bg-amber-400 dark:bg-amber-500 transition-all duration-300"
+-                style={{ width: `${barPendingWidth}%` }}
+-                title={`Pautado pendiente de cobro: ${formatARS(pendingAgreedAmount)} (${pendingOfBudgetPct}%)`}
+-              />
+-            )}
+-            {barDeficitWidth > 0 && (
+-              <div
+-                className="h-full bg-rose-300/60 dark:bg-rose-500/30 transition-all duration-300"
+-                style={{ width: `${barDeficitWidth}%` }}
+-                title={`Déficit a cubrir: ${formatARS(deficitToCover)} (${deficitOfBudgetPct}%)`}
+-              />
+-            )}
+-          </div>
+-
+-          {/* Leyenda en pesos y porcentaje */}
+-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+-            <div className="flex items-center justify-between sm:justify-start gap-2">
+-              <span className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200">
+-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
+-                Cobrado en caja
+-              </span>
+-              <span className="font-mono-num tabular-nums font-bold text-emerald-600 dark:text-emerald-400">
+-                {formatARS(collectedSponsors)} ({collectedOfBudgetPct}%)
+-              </span>
+-            </div>
+-            <div className="flex items-center justify-between sm:justify-center gap-2">
+-              <span className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200">
+-                <span className="w-2.5 h-2.5 rounded-full bg-amber-400 dark:bg-amber-500 shrink-0" />
+-                Pautado por cobrar
+-              </span>
+-              <span className="font-mono-num tabular-nums font-bold text-amber-600 dark:text-amber-400">
+-                {formatARS(pendingAgreedAmount)} ({pendingOfBudgetPct}%)
+-              </span>
+-            </div>
+-            <div className="flex items-center justify-between sm:justify-end gap-2">
+-              <span className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-200">
+-                <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${deficitToCover > 0 ? 'bg-rose-400/80' : 'bg-emerald-500'}`} />
+-                {deficitToCover > 0 ? 'Déficit a cubrir' : 'Superávit pautado'}
+-              </span>
+-              <span className={`font-mono-num tabular-nums font-bold ${deficitToCover > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+-                {deficitToCover > 0
+-                  ? `${formatARS(deficitToCover)} (${deficitOfBudgetPct}%)`
+-                  : `+${formatARS(surplusOverProjected)}`}
+-              </span>
+-            </div>
+-          </div>
+-        </div>
+ 
+-        {/* Fila de 4 KPIs Ejecutivos Unificados */}
+-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+-          <div className="p-4 rounded-2xl bg-bamba-blue text-white shadow-xs">
+-            <div className="flex items-center justify-between gap-1.5">
+-              <span className="text-xs font-semibold text-blue-100">Costo Proyectado</span>
+-              <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded bg-white/15 text-white border border-white/20">
+-                {plannedShowsPerMonth} martes
++            <div className="space-y-1.5 lg:text-right">
++              <span className="text-[11px] font-bold uppercase tracking-wider text-blue-100/70">
++                Emisiones del mes
+               </span>
+-            </div>
+-            <div className="text-xl font-extrabold font-mono-num tabular-nums mt-1">
+-              {formatARS(projectedTotalMonthlyCost)}
+-            </div>
+-            <div className="text-xs text-blue-100/90 mt-1 font-mono-num tabular-nums">
+-              {formatARS(unitCostPerEpisodeAllIn)} / emisión • Pagado: {formatARS(actualPaidMonthlyOutflow)}
+-            </div>
+-          </div>
+-
+-          <div className={`p-4 rounded-2xl ${mutedBox}`}>
+-            <div className="flex items-center justify-between gap-1.5">
+-              <span className={`text-xs font-semibold ${subText}`}>Ingresos Pautados</span>
+-              <span className="text-[11px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+-                {collectedOfAgreedPct}% cobrado
+-              </span>
+-            </div>
+-            <div className="text-xl font-extrabold font-mono-num tabular-nums text-bamba-blue dark:text-bamba-yellow mt-1">
+-              {formatARS(totalInflow)}
+-            </div>
+-            <div className={`text-xs mt-1 font-mono-num tabular-nums ${subText}`}>
+-              Cobrado: <strong className="text-emerald-600 dark:text-emerald-400">{formatARS(collectedSponsors)}</strong> • Falta {formatARS(pendingSponsorsToCollect)}
++              <div className="inline-flex flex-wrap gap-1 p-1 rounded-full bg-white/10 border border-white/10">
++                {[
++                  { count: null as number | null, label: `Auto (${monthTuesdays.count})` },
++                  { count: 4, label: '4' },
++                  { count: 5, label: '5' },
++                  { count: 8, label: '8' }
++                ].map((opt) => {
++                  const active = customShowsOverride === opt.count;
++                  return (
++                    <button
++                      type="button"
++                      key={String(opt.count)}
++                      onClick={() => setCustomShowsOverride(opt.count)}
++                      aria-pressed={active}
++                      className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
++                        active ? 'bg-white text-bamba-blue shadow-sm' : 'text-white/80 hover:text-white hover:bg-white/10'
++                      }`}
++                    >
++                      {opt.label}
++                    </button>
++                  );
++                })}
++              </div>
++              {monthTuesdays.shortLabels.length > 0 && (
++                <div className="flex flex-wrap lg:justify-end gap-1 pt-0.5">
++                  {monthTuesdays.shortLabels.map((lbl) => (
++                    <span key={lbl} className="px-2 py-0.5 rounded-md bg-white/10 text-blue-50 text-[11px] font-semibold tabular-nums">
++                      {lbl}
++                    </span>
++                  ))}
++                </div>
++              )}
+             </div>
+           </div>
+ 
+-          <div
+-            className={`p-4 rounded-2xl border ${
+-              actualRealCashBalance >= 0
+-                ? 'bg-emerald-500/5 border-emerald-500/30'
+-                : 'bg-rose-500/5 border-rose-500/30'
+-            }`}
+-          >
+-            <div className="flex items-center justify-between gap-1.5">
+-              <span className="text-xs font-bold text-slate-900 dark:text-white">
+-                Balance Real (Caja)
+-              </span>
+-              <span
+-                className={`text-[11px] font-bold uppercase px-1.5 py-0.5 rounded ${
+-                  actualRealCashBalance >= 0
+-                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+-                    : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+-                }`}
+-              >
+-                Real
+-              </span>
++          {/* Cobertura del costo con sponsors */}
++          <div className="space-y-2.5">
++            <div className="flex flex-wrap items-end justify-between gap-2">
++              <span className="text-sm font-bold">¿Cuánto cubren los sponsors?</span>
++              {deficitToCover === 0 ? (
++                <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-400/20 text-emerald-200 tabular-nums">
++                  ✓ Cubierto, sobran {formatARS(surplusOverProjected)}
++                </span>
++              ) : (
++                <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-rose-400/20 text-rose-200 tabular-nums">
++                  Faltan {formatARS(deficitToCover)} ({deficitOfBudgetPct}%)
++                </span>
++              )}
+             </div>
+             <div
+-              className={`text-xl font-extrabold font-mono-num tabular-nums mt-1 ${
+-                actualRealCashBalance >= 0
+-                  ? 'text-emerald-600 dark:text-emerald-400'
+-                  : 'text-rose-600 dark:text-rose-400'
+-              }`}
++              className="w-full h-3 rounded-full bg-white/10 overflow-hidden flex"
++              role="img"
++              aria-label={`Cobrado ${collectedOfBudgetPct}%, pautado por cobrar ${pendingOfBudgetPct}%, falta ${deficitOfBudgetPct}%`}
+             >
+-              {actualRealCashBalance >= 0
+-                ? `+${formatARS(actualRealCashBalance)}`
+-                : formatARS(actualRealCashBalance)}
++              {barCollectedWidth > 0 && (
++                <div className="h-full bg-emerald-400 transition-all duration-300" style={{ width: `${barCollectedWidth}%` }} />
++              )}
++              {barPendingWidth > 0 && (
++                <div className="h-full bg-bamba-yellow transition-all duration-300" style={{ width: `${barPendingWidth}%` }} />
++              )}
+             </div>
+-            <div className={`text-xs mt-1 font-mono-num tabular-nums ${subText}`}>
+-              Cobrado {formatARS(collectedSponsors)} − Pagado {formatARS(actualPaidMonthlyOutflow)}
++            <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-blue-100/85 tabular-nums">
++              <span className="flex items-center gap-1.5">
++                <span className="w-2 h-2 rounded-full bg-emerald-400" /> Cobrado {formatARS(collectedSponsors)} ({collectedOfBudgetPct}%)
++              </span>
++              <span className="flex items-center gap-1.5">
++                <span className="w-2 h-2 rounded-full bg-bamba-yellow" /> Por cobrar {formatARS(pendingAgreedAmount)} ({pendingOfBudgetPct}%)
++              </span>
++              {deficitToCover > 0 && (
++                <span className="flex items-center gap-1.5">
++                  <span className="w-2 h-2 rounded-full bg-white/25" /> Sin cubrir {formatARS(deficitToCover)}
++                </span>
++              )}
+             </div>
+           </div>
+ 
+-          <div className={`p-4 rounded-2xl ${mutedBox}`}>
+-            <div className="flex items-center justify-between gap-1.5">
+-              <span className={`text-xs font-semibold ${subText}`}>Balance Proyectado</span>
+-              <span className="text-[11px] font-bold uppercase px-1.5 py-0.5 rounded bg-blue-500/15 text-bamba-blue dark:text-bamba-yellow">
+-                Estimado
+-              </span>
++          {/* 3 indicadores */}
++          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
++            <div className="rounded-2xl bg-white/[0.07] border border-white/10 p-4">
++              <div className="flex items-center justify-between gap-2 text-xs text-blue-100/80">
++                <span>Ingresos pautados</span>
++                <span className="font-bold text-emerald-200">{collectedOfAgreedPct}% cobrado</span>
++              </div>
++              <div className="text-2xl font-extrabold tabular-nums mt-1">{formatARS(totalInflow)}</div>
++              <div className="text-xs text-blue-100/70 tabular-nums mt-0.5">Falta cobrar {formatARS(pendingSponsorsToCollect)}</div>
+             </div>
+-            <div
+-              className={`text-xl font-extrabold font-mono-num tabular-nums mt-1 ${
+-                projectedNetResult >= 0
+-                  ? 'text-emerald-600 dark:text-emerald-400'
+-                  : 'text-amber-600 dark:text-amber-400'
+-              }`}
+-            >
+-              {projectedNetResult >= 0
+-                ? `+${formatARS(projectedNetResult)}`
+-                : formatARS(projectedNetResult)}
++            <div className="rounded-2xl bg-white/[0.07] border border-white/10 p-4">
++              <div className="flex items-center justify-between gap-2 text-xs text-blue-100/80">
++                <span>Balance real (caja)</span>
++                <span className="font-bold">Hoy</span>
++              </div>
++              <div className={`text-2xl font-extrabold tabular-nums mt-1 ${actualRealCashBalance >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
++                {actualRealCashBalance >= 0 ? `+${formatARS(actualRealCashBalance)}` : formatARS(actualRealCashBalance)}
++              </div>
++              <div className="text-xs text-blue-100/70 tabular-nums mt-0.5">
++                Cobrado {formatARS(collectedSponsors)} − pagado {formatARS(actualPaidMonthlyOutflow)}
++              </div>
+             </div>
+-            <div className={`text-xs mt-1 leading-snug ${subText}`}>
+-              {projectedNetResult < 0 && actualPaidMonthlyOutflow < projectedTotalMonthlyCost
+-                ? 'Referencia estimada (no es pérdida real hoy)'
+-                : 'Pautado − Costo proyectado del mes'}
++            <div className="rounded-2xl bg-white/[0.07] border border-white/10 p-4">
++              <div className="flex items-center justify-between gap-2 text-xs text-blue-100/80">
++                <span>Balance proyectado</span>
++                <span className="font-bold">Estimado</span>
++              </div>
++              <div className={`text-2xl font-extrabold tabular-nums mt-1 ${projectedNetResult >= 0 ? 'text-emerald-300' : 'text-amber-300'}`}>
++                {projectedNetResult >= 0 ? `+${formatARS(projectedNetResult)}` : formatARS(projectedNetResult)}
++              </div>
++              <div className="text-xs text-blue-100/70 mt-0.5">
++                {projectedNetResult < 0 && actualPaidMonthlyOutflow < projectedTotalMonthlyCost
++                  ? 'Referencia: no es una pérdida real hoy'
++                  : 'Pautado menos costo proyectado'}
++              </div>
+             </div>
+           </div>
+         </div>
+@@ -8314,13 +8213,13 @@ export function App() {
+          ========================================================= */}
+       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
+         {/* Izquierda: Donut Chart — Distribución de Costos */}
+-        <div className={`p-4 sm:p-6 rounded-3xl ${cardCls} border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between gap-4`}>
++        <div className={`p-4 sm:p-6 rounded-3xl ${cardCls} flex flex-col gap-5`}>
+           <div>
+-            <span className={`text-xs font-bold uppercase tracking-wider ${subText}`}>
+-              Estructura del mes
++            <span className="text-xs font-bold uppercase tracking-[0.12em] text-bamba-blue dark:text-bamba-yellow">
++              En qué se va
+             </span>
+-            <h3 className="text-base font-bold tracking-tight text-slate-900 dark:text-white mt-0.5">
+-              Distribución de Costos Proyectados
++            <h3 className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white mt-0.5">
++              Costos del mes
+             </h3>
+           </div>
+ 
+@@ -8366,7 +8265,7 @@ export function App() {
+                 <span className={`text-xs font-semibold uppercase tracking-wider ${subText}`}>
+                   Total
+                 </span>
+-                <span className="text-sm font-extrabold font-mono-num tabular-nums text-slate-900 dark:text-white">
++                <span className="text-sm font-extrabold tabular-nums text-slate-900 dark:text-white">
+                   {formatARS(projectedTotalMonthlyCost)}
+                 </span>
+               </div>
+@@ -8382,7 +8281,7 @@ export function App() {
+                         <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${seg.dotCls}`} />
+                         <span className="truncate">{seg.label}</span>
+                       </span>
+-                      <span className="font-mono-num tabular-nums font-bold text-slate-900 dark:text-white shrink-0">
++                      <span className="tabular-nums font-bold text-slate-900 dark:text-white shrink-0">
+                         {formatARS(seg.amount)} <span className={`font-medium ${subText}`}>({pct}%)</span>
+                       </span>
+                     </div>
+@@ -8399,14 +8298,14 @@ export function App() {
+           </div>
+         </div>
+ 
+-        {/* Derecha: Barras Comparativas — Planificado vs. Caja Real */}
+-        <div className={`p-4 sm:p-6 rounded-3xl ${cardCls} border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between gap-4`}>
++        {/* Derecha: Barras Comparativas — Planificado vs. caja real */}
++        <div className={`p-4 sm:p-6 rounded-3xl ${cardCls} flex flex-col gap-5`}>
+           <div>
+-            <span className={`text-xs font-bold uppercase tracking-wider ${subText}`}>
+-              Ejecución financiera
++            <span className="text-xs font-bold uppercase tracking-[0.12em] text-bamba-blue dark:text-bamba-yellow">
++              Plan vs. realidad
+             </span>
+-            <h3 className="text-base font-bold tracking-tight text-slate-900 dark:text-white mt-0.5">
+-              Planificado vs. Caja Real
++            <h3 className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white mt-0.5">
++              Planificado vs. caja real
+             </h3>
+           </div>
+ 
+@@ -8419,7 +8318,7 @@ export function App() {
+               <div className="space-y-1.5">
+                 <div className="flex items-center justify-between text-xs">
+                   <span className={subText}>Pautado mensual</span>
+-                  <span className="font-mono-num tabular-nums font-bold text-bamba-blue dark:text-bamba-yellow">
++                  <span className="tabular-nums font-bold text-bamba-blue dark:text-bamba-yellow">
+                     {formatARS(totalInflow)}
+                   </span>
+                 </div>
+@@ -8433,7 +8332,7 @@ export function App() {
+               <div className="space-y-1.5">
+                 <div className="flex items-center justify-between text-xs">
+                   <span className={subText}>Cobrado real en caja</span>
+-                  <span className="font-mono-num tabular-nums font-bold text-emerald-600 dark:text-emerald-400">
++                  <span className="tabular-nums font-bold text-emerald-600 dark:text-emerald-400">
+                     {formatARS(collectedSponsors)}
+                   </span>
+                 </div>
+@@ -8454,7 +8353,7 @@ export function App() {
+               <div className="space-y-1.5">
+                 <div className="flex items-center justify-between text-xs">
+                   <span className={subText}>Presupuesto proyectado</span>
+-                  <span className="font-mono-num tabular-nums font-bold text-slate-700 dark:text-slate-200">
++                  <span className="tabular-nums font-bold text-slate-700 dark:text-slate-200">
+                     {formatARS(projectedTotalMonthlyCost)}
+                   </span>
+                 </div>
+@@ -8468,7 +8367,7 @@ export function App() {
+               <div className="space-y-1.5">
+                 <div className="flex items-center justify-between text-xs">
+                   <span className={subText}>Pagado real en caja</span>
+-                  <span className="font-mono-num tabular-nums font-bold text-rose-600 dark:text-rose-400">
++                  <span className="tabular-nums font-bold text-rose-600 dark:text-rose-400">
+                     {formatARS(actualPaidMonthlyOutflow)}
+                   </span>
+                 </div>
+@@ -8479,7 +8378,7 @@ export function App() {
+                   />
+                 </div>
+               </div>
+-              <div className={`text-xs font-mono-num tabular-nums pt-1 ${subText}`}>
++              <div className={`text-xs tabular-nums pt-1 ${subText}`}>
+                 Pagado real: Equipo {formatARS(paidPayrollMonthly)} • Gastos {formatARS(paidExpensesMonthly)} • Reintegros {formatARS(paidReimbursementsMonthly)}
+               </div>
+             </div>
+@@ -8492,7 +8391,7 @@ export function App() {
+          ========================================================= */}
+       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-5">
+         {/* 1. Sueldos Fijos */}
+-        <div className={`p-4 sm:p-6 rounded-2xl ${cardCls} border border-slate-200/80 dark:border-slate-800 space-y-3`}>
++        <div className={`p-4 sm:p-6 rounded-3xl ${cardCls} space-y-3`}>
+           <button
+             type="button"
+             onClick={() => toggleBudgetCard('fixed')}
+@@ -8506,10 +8405,10 @@ export function App() {
+                   1. Sueldos Fijos
+                 </span>
+               </div>
+-              <div className="text-xl sm:text-2xl font-bold font-mono-num tabular-nums mt-1">
++              <div className="text-xl sm:text-2xl font-bold tabular-nums mt-1">
+                 {formatARS(totalFixedStaffMonthly)}
+               </div>
+-              <div className={`text-xs font-semibold uppercase tracking-wider mt-0.5 ${subText}`}>
++              <div className={`text-xs font-semibold mt-0.5 ${subText}`}>
+                 {fixedMonthlyMembers.length} {fixedMonthlyMembers.length === 1 ? 'integrante' : 'integrantes'} • Proyectado mensual
+               </div>
+             </div>
+@@ -8528,7 +8427,7 @@ export function App() {
+             {fixedMonthlyMembers.map((m) => (
+               <div key={m.id} className="flex items-start justify-between gap-2">
+                 <span className={`${subText} break-words leading-snug`}>{m.name}</span>
+-                <span className="font-mono-num tabular-nums font-semibold shrink-0">
++                <span className="tabular-nums font-semibold shrink-0">
+                   {formatARS(getMemberRateForMonth(m, selectedMonth))}
+                 </span>
+               </div>
+@@ -8537,7 +8436,7 @@ export function App() {
+         </div>
+ 
+         {/* 2. Conductores */}
+-        <div className={`p-4 sm:p-6 rounded-2xl ${cardCls} border border-slate-200/80 dark:border-slate-800 space-y-3`}>
++        <div className={`p-4 sm:p-6 rounded-3xl ${cardCls} space-y-3`}>
+           <button
+             type="button"
+             onClick={() => toggleBudgetCard('conductors')}
+@@ -8551,10 +8450,10 @@ export function App() {
+                   2. Conductores ({plannedShowsPerMonth} martes)
+                 </span>
+               </div>
+-              <div className="text-xl sm:text-2xl font-bold font-mono-num tabular-nums text-bamba-blue dark:text-bamba-yellow mt-1">
++              <div className="text-xl sm:text-2xl font-bold tabular-nums text-bamba-blue dark:text-bamba-yellow mt-1">
+                 {formatARS(projectedConductorsMonthly)}
+               </div>
+-              <div className={`text-xs font-semibold uppercase tracking-wider mt-0.5 font-mono-num tabular-nums ${subText}`}>
++              <div className={`text-xs font-semibold mt-0.5 tabular-nums ${subText}`}>
+                 {formatARS(costOneShowConductorsFullTable)} / martes • Mesa completa
+               </div>
+             </div>
+@@ -8578,11 +8477,11 @@ export function App() {
+                     <div className="font-medium text-slate-800 dark:text-slate-200 break-words">
+                       {m.name}
+                     </div>
+-                    <div className={`text-xs font-mono-num tabular-nums ${subText}`}>
++                    <div className={`text-xs tabular-nums ${subText}`}>
+                       {plannedShowsPerMonth} × {formatARS(mRate)}
+                     </div>
+                   </div>
+-                  <span className="font-mono-num tabular-nums font-semibold shrink-0">
++                  <span className="tabular-nums font-semibold shrink-0">
+                     {formatARS(mRate * plannedShowsPerMonth)}
+                   </span>
+                 </div>
+@@ -8592,7 +8491,7 @@ export function App() {
+         </div>
+ 
+         {/* 3. Gastos del Proyecto */}
+-        <div className={`p-4 sm:p-6 rounded-2xl ${cardCls} border border-slate-200/80 dark:border-slate-800 space-y-3`}>
++        <div className={`p-4 sm:p-6 rounded-3xl ${cardCls} space-y-3`}>
+           <button
+             type="button"
+             onClick={() => toggleBudgetCard('expenses')}
+@@ -8606,10 +8505,10 @@ export function App() {
+                   3. Gastos del Proyecto
+                 </span>
+               </div>
+-              <div className="text-xl sm:text-2xl font-bold font-mono-num tabular-nums text-rose-600 dark:text-rose-400 mt-1">
++              <div className="text-xl sm:text-2xl font-bold tabular-nums text-rose-600 dark:text-rose-400 mt-1">
+                 {formatARS(totalProjectExpensesMonthly)}
+               </div>
+-              <div className={`text-xs font-semibold uppercase tracking-wider mt-0.5 font-mono-num tabular-nums ${subText}`}>
++              <div className={`text-xs font-semibold mt-0.5 tabular-nums ${subText}`}>
+                 {totalExpenseItemsCount} {totalExpenseItemsCount === 1 ? 'ítem' : 'ítems'} • Reales + fijos previstos
+               </div>
+             </div>
+@@ -8627,26 +8526,26 @@ export function App() {
+           >
+             <div className="flex justify-between gap-2">
+               <span className={subText}>🛒 Gastos Variables / Canal:</span>
+-              <span className="font-mono-num tabular-nums font-semibold shrink-0">
++              <span className="tabular-nums font-semibold shrink-0">
+                 {formatARS(totalVariableStudioExpenses)}
+               </span>
+             </div>
+             <div className="flex justify-between gap-2">
+               <span className={subText}>📌 Gastos Fijos ({activeFixedExpensesCount}):</span>
+-              <span className="font-mono-num tabular-nums font-semibold shrink-0">
++              <span className="tabular-nums font-semibold shrink-0">
+                 {formatARS(totalConfiguredFixedExpenses)}
+               </span>
+             </div>
+             <div className="flex justify-between gap-2">
+               <span className={subText}>🧾 Reintegros Equipo:</span>
+-              <span className="font-mono-num tabular-nums font-semibold shrink-0">
++              <span className="tabular-nums font-semibold shrink-0">
+                 {formatARS(totalReimbursements)}
+               </span>
+             </div>
+             {pendingReimbursementsTotal > 0 && (
+               <div className="flex justify-between gap-2 text-amber-600 dark:text-amber-400 font-semibold pt-1 border-t border-slate-100 dark:border-slate-800/60">
+                 <span>⏳ Pendiente liquidar:</span>
+-                <span className="font-mono-num tabular-nums shrink-0">
++                <span className="tabular-nums shrink-0">
+                   {formatARS(pendingReimbursementsTotal)}
+                 </span>
+               </div>
+@@ -8663,7 +8562,7 @@ export function App() {
+                       <span className={`${subText} break-words leading-snug`}>
+                         🛒 {tx.description}
+                       </span>
+-                      <span className="font-mono-num tabular-nums font-semibold text-rose-600 dark:text-rose-400 shrink-0">
++                      <span className="tabular-nums font-semibold text-rose-600 dark:text-rose-400 shrink-0">
+                         {formatARS(tx.amount)}
+                       </span>
+                     </div>
+@@ -8680,7 +8579,7 @@ export function App() {
+                               {isPaid ? '(Pagado)' : '(Previsto)'}
+                             </span>
+                           </span>
+-                          <span className="font-mono-num tabular-nums font-semibold text-rose-600 dark:text-rose-400 shrink-0">
++                          <span className="tabular-nums font-semibold text-rose-600 dark:text-rose-400 shrink-0">
+                             {formatARS(fx.amount)}
+                           </span>
+                         </div>
+@@ -8736,7 +8635,7 @@ export function App() {
+             </div>
+ 
+             <span
+-              className={`px-2.5 py-1.5 rounded-xl text-xs font-mono-num tabular-nums font-bold border ${
++              className={`px-2.5 py-1.5 rounded-xl text-xs tabular-nums font-bold border ${
+                 budgetSponsorFilter === 'paid'
+                   ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25'
+                   : budgetSponsorFilter === 'pending'
+@@ -8788,11 +8687,11 @@ export function App() {
+                     </div>
+                   </div>
+                   <div className="text-right shrink-0">
+-                    <div className="font-mono-num tabular-nums font-bold text-base text-slate-900 dark:text-white">
++                    <div className="tabular-nums font-bold text-base text-slate-900 dark:text-white">
+                       {formatARS(sp.amount)}
+                     </div>
+                     <div
+-                      className="text-xs text-slate-500 font-mono-num tabular-nums"
++                      className="text-xs text-slate-500 tabular-nums"
+                       title={`Cubre el ${coveragePct}% del presupuesto proyectado (${formatARS(projectedTotalMonthlyCost)}) y representa el ${shareOfAgreedPct}% del total pautado (${formatARS(totalInflow)})`}
+                     >
+                       {coveragePct}% presup. • {shareOfAgreedPct}% pauta
+@@ -8885,14 +8784,14 @@ export function App() {
+                         {sp.type === 'fixed' ? 'Fijo Mensual' : 'Por única vez'}
+                       </span>
+                     </td>
+-                    <td className="py-2.5 px-3 text-center font-mono-num tabular-nums font-semibold">
++                    <td className="py-2.5 px-3 text-center tabular-nums font-semibold">
+                       {sp.pntMentionsPerShow || 1} {(sp.pntMentionsPerShow || 1) === 1 ? 'mención' : 'menciones'}
+                     </td>
+-                    <td className="py-2.5 px-3 text-right font-mono-num tabular-nums font-bold text-sm text-slate-900 dark:text-white">
++                    <td className="py-2.5 px-3 text-right tabular-nums font-bold text-sm text-slate-900 dark:text-white">
+                       {formatARS(sp.amount)}
+                     </td>
+                     <td
+-                      className="py-2.5 px-3 text-center font-mono-num tabular-nums text-xs text-slate-600 dark:text-slate-300"
++                      className="py-2.5 px-3 text-center tabular-nums text-xs text-slate-600 dark:text-slate-300"
+                       title={`Cubre el ${coveragePct}% del presupuesto proyectado (${formatARS(projectedTotalMonthlyCost)}) • ${shareOfAgreedPct}% del total pautado (${formatARS(totalInflow)})`}
+                     >
+                       <div className="inline-flex flex-col items-center gap-1 min-w-[100px]">
+@@ -8944,10 +8843,10 @@ export function App() {
+                     Subtotal ({filteredBudgetLabel} • {filteredBudgetSponsors.length}{' '}
+                     {filteredBudgetSponsors.length === 1 ? 'sponsor' : 'sponsors'})
+                   </td>
+-                  <td className="py-2.5 px-3 text-right font-mono-num tabular-nums font-extrabold text-sm text-slate-900 dark:text-white">
++                  <td className="py-2.5 px-3 text-right tabular-nums font-extrabold text-sm text-slate-900 dark:text-white">
+                     {formatARS(filteredBudgetSponsorsTotal)}
+                   </td>
+-                  <td colSpan={3} className="py-2.5 px-3 text-right text-xs font-mono-num tabular-nums text-slate-500">
++                  <td colSpan={3} className="py-2.5 px-3 text-right text-xs tabular-nums text-slate-500">
+                     {projectedTotalMonthlyCost > 0
+                       ? `${Math.round((filteredBudgetSponsorsTotal / projectedTotalMonthlyCost) * 100)}% del presupuesto proyectado`
+                       : ''}
+diff --git a/src/components/views/AppModals.tsx b/src/components/views/AppModals.tsx
+index 3a9ca8a..41a1f7f 100644
+--- a/src/components/views/AppModals.tsx
++++ b/src/components/views/AppModals.tsx
+@@ -2357,7 +2357,7 @@ export const AppModals: React.FC<AppModalsProps> = ({ ctx }) => {
+                           : '🔴 Emisión En Vivo'}
+                       </div>
+                     ) : (
+-                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
++                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                         {[
+                           {
+                             id: 'live' as EpisodeEventType,
+@@ -2512,9 +2512,9 @@ export const AppModals: React.FC<AppModalsProps> = ({ ctx }) => {
+                             >
+                               <div className="text-xs font-black flex items-center gap-1.5">
+                                 <span>{opt.icon}</span>
+-                                <span className="truncate">{opt.label}</span>
++                                <span className="leading-tight">{opt.label}</span>
+                               </div>
+-                              <div className="text-xs opacity-80 truncate">{opt.sub}</div>
++                              <div className="text-xs opacity-80 leading-snug">{opt.sub}</div>
+                             </button>
+                           );
+                         })}
+@@ -2525,7 +2525,7 @@ export const AppModals: React.FC<AppModalsProps> = ({ ctx }) => {
+                   {/* Fecha y Estado */}
+                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                     <div className="space-y-1">
+-                      <label className={`text-xs font-semibold ${subText} flex items-center gap-1`}>
++                      <label className={`text-xs font-semibold ${subText} flex items-center gap-1 h-5`}>
+                         <Calendar className="w-3.5 h-3.5 text-bamba-blue dark:text-bamba-yellow" />
+                         Fecha
+                       </label>
+@@ -2549,7 +2549,7 @@ export const AppModals: React.FC<AppModalsProps> = ({ ctx }) => {
+                     </div>
+ 
+                     <div className="space-y-1">
+-                      <label className={`text-xs font-semibold ${subText}`}>
++                      <label className={`text-xs font-semibold ${subText} flex items-center gap-1 h-5`}>
+                         Estado
+                       </label>
+                       {scheduleIsReadOnly ? (
+@@ -2589,31 +2589,16 @@ export const AppModals: React.FC<AppModalsProps> = ({ ctx }) => {
+                     </div>
+                   </div>
+ 
+-                  {/* Horarios y Locación con Quick-Chips */}
+-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+-                    <div className="space-y-1">
+-                      <div className="flex items-center justify-between">
+-                        <label className={`text-xs font-semibold ${subText} flex items-center gap-1`}>
+-                          <Clock className="w-3.5 h-3.5 text-bamba-blue dark:text-bamba-yellow" />
+-                          Hora Inicio
+-                        </label>
+-                        {!scheduleIsReadOnly && (
+-                          <div className="flex items-center gap-1">
+-                            {['20:30', '16:00', '18:00', '19:30'].map((t) => (
+-                              <button
+-                                key={t}
+-                                type="button"
+-                                onClick={() => setEditingEpisode((prev) => prev ? { ...prev, startTime: t } : null)}
+-                                className="text-xs px-1.5 py-0.2 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-bamba-blue transition cursor-pointer"
+-                              >
+-                                {t}
+-                              </button>
+-                            ))}
+-                          </div>
+-                        )}
+-                      </div>
++                  {/* Horarios y Locación con atajos */}
++                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-4">
++                    <div className="space-y-1.5 min-w-0">
++                      <label className={`text-xs font-semibold ${subText} flex items-center gap-1 h-5`}>
++                        <Clock className="w-3.5 h-3.5 text-bamba-blue dark:text-bamba-yellow" />
++                        Hora inicio
++                      </label>
+                       <input
+                         type="text"
++                        inputMode="numeric"
+                         disabled={scheduleIsReadOnly}
+                         value={editingEpisode.startTime || '20:30'}
+                         onChange={(e) =>
+@@ -2622,33 +2607,38 @@ export const AppModals: React.FC<AppModalsProps> = ({ ctx }) => {
+                           )
+                         }
+                         placeholder="20:30"
+-                        className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-mono-num font-semibold ${mutedBox} disabled:opacity-85`}
++                        className={`w-full px-3.5 py-2.5 rounded-xl text-sm font-mono-num font-semibold ${mutedBox} disabled:opacity-85`}
+                       />
+-                    </div>
+-
+-                    <div className="space-y-1">
+-                      <div className="flex items-center justify-between">
+-                        <label className={`text-xs font-semibold ${subText} flex items-center gap-1`}>
+-                          <Clock className="w-3.5 h-3.5 text-bamba-blue dark:text-bamba-yellow" />
+-                          Hora Fin
+-                        </label>
+-                        {!scheduleIsReadOnly && (
+-                          <div className="flex items-center gap-1">
+-                            {['22:30', '18:30', '19:30', '21:00'].map((t) => (
++                      {!scheduleIsReadOnly && (
++                        <div className="flex flex-wrap gap-1.5">
++                          {['16:00', '18:00', '19:30', '20:30'].map((t) => {
++                            const active = (editingEpisode.startTime || '20:30') === t;
++                            return (
+                               <button
+                                 key={t}
+                                 type="button"
+-                                onClick={() => setEditingEpisode((prev) => prev ? { ...prev, endTime: t } : null)}
+-                                className="text-xs px-1.5 py-0.2 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-bamba-blue transition cursor-pointer"
++                                onClick={() => setEditingEpisode((prev) => (prev ? { ...prev, startTime: t } : null))}
++                                className={`text-xs px-2.5 py-1 rounded-full border transition cursor-pointer ${
++                                  active
++                                    ? 'bg-bamba-blue text-white border-bamba-blue dark:bg-bamba-yellow dark:text-slate-900 dark:border-bamba-yellow'
++                                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-bamba-blue hover:text-bamba-blue'
++                                }`}
+                               >
+                                 {t}
+                               </button>
+-                            ))}
+-                          </div>
+-                        )}
+-                      </div>
++                            );
++                          })}
++                        </div>
++                      )}
++                    </div>
++                    <div className="space-y-1.5 min-w-0">
++                      <label className={`text-xs font-semibold ${subText} flex items-center gap-1 h-5`}>
++                        <Clock className="w-3.5 h-3.5 text-bamba-blue dark:text-bamba-yellow" />
++                        Hora fin
++                      </label>
+                       <input
+                         type="text"
++                        inputMode="numeric"
+                         disabled={scheduleIsReadOnly}
+                         value={editingEpisode.endTime || '22:30'}
+                         onChange={(e) =>
+@@ -2657,31 +2647,35 @@ export const AppModals: React.FC<AppModalsProps> = ({ ctx }) => {
+                           )
+                         }
+                         placeholder="22:30"
+-                        className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-mono-num font-semibold ${mutedBox} disabled:opacity-85`}
++                        className={`w-full px-3.5 py-2.5 rounded-xl text-sm font-mono-num font-semibold ${mutedBox} disabled:opacity-85`}
+                       />
+-                    </div>
+-
+-                    <div className="space-y-1">
+-                      <div className="flex items-center justify-between">
+-                        <label className={`text-xs font-semibold ${subText} flex items-center gap-1`}>
+-                          <MapPin className="w-3.5 h-3.5 text-bamba-blue dark:text-bamba-yellow" />
+-                          Locación
+-                        </label>
+-                        {!scheduleIsReadOnly && (
+-                          <div className="flex items-center gap-1">
+-                            {['Estudio Bamba', 'Zoom', 'Exteriores'].map((loc) => (
++                      {!scheduleIsReadOnly && (
++                        <div className="flex flex-wrap gap-1.5">
++                          {['18:30', '19:30', '21:00', '22:30'].map((t) => {
++                            const active = (editingEpisode.endTime || '22:30') === t;
++                            return (
+                               <button
+-                                key={loc}
++                                key={t}
+                                 type="button"
+-                                onClick={() => setEditingEpisode((prev) => prev ? { ...prev, location: loc } : null)}
+-                                className="text-xs px-1.5 py-0.2 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-bamba-blue transition cursor-pointer"
++                                onClick={() => setEditingEpisode((prev) => (prev ? { ...prev, endTime: t } : null))}
++                                className={`text-xs px-2.5 py-1 rounded-full border transition cursor-pointer ${
++                                  active
++                                    ? 'bg-bamba-blue text-white border-bamba-blue dark:bg-bamba-yellow dark:text-slate-900 dark:border-bamba-yellow'
++                                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-bamba-blue hover:text-bamba-blue'
++                                }`}
+                               >
+-                                {loc.split(' ')[0]}
++                                {t}
+                               </button>
+-                            ))}
+-                          </div>
+-                        )}
+-                      </div>
++                            );
++                          })}
++                        </div>
++                      )}
++                    </div>
++                    <div className="space-y-1.5 min-w-0 col-span-2 sm:col-span-1">
++                      <label className={`text-xs font-semibold ${subText} flex items-center gap-1 h-5`}>
++                        <MapPin className="w-3.5 h-3.5 text-bamba-blue dark:text-bamba-yellow" />
++                        Locación
++                      </label>
+                       <input
+                         type="text"
+                         disabled={scheduleIsReadOnly}
+@@ -2692,8 +2686,29 @@ export const AppModals: React.FC<AppModalsProps> = ({ ctx }) => {
+                           )
+                         }
+                         placeholder="Estudio Bamba"
+-                        className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-semibold ${mutedBox} disabled:opacity-85`}
++                        className={`w-full px-3.5 py-2.5 rounded-xl text-sm font-semibold ${mutedBox} disabled:opacity-85`}
+                       />
++                      {!scheduleIsReadOnly && (
++                        <div className="flex flex-wrap gap-1.5">
++                          {['Estudio Bamba', 'Zoom', 'Exteriores'].map((t) => {
++                            const active = (editingEpisode.location || 'Estudio Bamba') === t;
++                            return (
++                              <button
++                                key={t}
++                                type="button"
++                                onClick={() => setEditingEpisode((prev) => (prev ? { ...prev, location: t } : null))}
++                                className={`text-xs px-2.5 py-1 rounded-full border transition cursor-pointer ${
++                                  active
++                                    ? 'bg-bamba-blue text-white border-bamba-blue dark:bg-bamba-yellow dark:text-slate-900 dark:border-bamba-yellow'
++                                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-bamba-blue hover:text-bamba-blue'
++                                }`}
++                              >
++                                {t}
++                              </button>
++                            );
++                          })}
++                        </div>
++                      )}
+                     </div>
+                   </div>
+ 
+diff --git a/src/components/views/FinancesView.tsx b/src/components/views/FinancesView.tsx
+index cefaa6e..32ab61e 100644
+--- a/src/components/views/FinancesView.tsx
++++ b/src/components/views/FinancesView.tsx
+@@ -153,7 +153,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ ctx }) => {
+                     <FileCheck2 className="w-4 h-4 text-bamba-yellow" />
+                     <span>Comprobantes & Sueldos</span>
+                     {monthPayrollHistory.length > 0 && (
+-                      <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs">
++                      <span className={`px-1.5 py-0.5 rounded-full text-xs ${financeSubTab === 'payments' ? 'bg-white/20 text-white' : 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400'}`}>
+                         {monthPayrollHistory.length}
+                       </span>
+                     )}
+@@ -309,19 +309,19 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ ctx }) => {
+                 {/* DOS COLUMNAS EQUILIBRADAS: SPONSORS vs. EXTRACTO DE SALIDAS */}
+                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 sm:gap-6 items-start">
+                   {/* Columna Izquierda: Sponsors y Donantes */}
+-                  <div className={`p-4 sm:p-5 rounded-2xl ${cardCls} space-y-3.5 border border-slate-200/80 dark:border-slate-800`}>
++                  <div className={`p-5 sm:p-6 rounded-3xl ${cardCls} space-y-4`}>
+                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                       <div>
+-                        <span className={`text-xs font-semibold uppercase tracking-wider ${subText}`}>
+-                          Ingresos comerciales • {getMonthLabel(selectedMonth)}
++                        <span className="text-xs font-bold uppercase tracking-[0.12em] text-emerald-600 dark:text-emerald-400">
++                          Entra plata
+                         </span>
+-                        <h2 className="text-base font-bold tracking-tight mt-0.5">
++                        <h2 className="text-lg font-extrabold tracking-tight mt-0.5">
+                           Sponsors y Donantes ({sponsors.length})
+                         </h2>
+                       </div>
+                       <button
+                         onClick={() => openSponsorModal()}
+-                        className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-bamba-blue hover:bg-bamba-blue-deep text-white text-xs font-semibold cursor-pointer transition text-center shrink-0"
++                        className="w-full sm:w-auto px-4 py-2 rounded-full bg-bamba-blue hover:bg-bamba-blue-deep text-white text-xs font-semibold cursor-pointer transition text-center shrink-0"
+                       >
+                         + Nuevo sponsor
+                       </button>
+@@ -332,19 +332,19 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ ctx }) => {
+                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                         <div>
+                           <div className={`text-xs font-medium ${subText}`}>Cobrado</div>
+-                          <div className="font-bold font-mono-num tabular-nums text-emerald-600 dark:text-emerald-400">
++                          <div className="font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                             {formatARS(collectedSponsors)}
+                           </div>
+                         </div>
+                         <div className="sm:border-l border-slate-200 dark:border-slate-700 sm:pl-2.5">
+                           <div className={`text-xs font-medium ${subText}`}>Falta cobrar</div>
+-                          <div className="font-bold font-mono-num tabular-nums text-amber-600 dark:text-amber-400">
++                          <div className="font-bold tabular-nums text-amber-600 dark:text-amber-400">
+                             {formatARS(pendingSponsorsToCollect)}
+                           </div>
+                         </div>
+                         <div className="sm:border-l border-slate-200 dark:border-slate-700 sm:pl-2.5">
+                           <div className={`text-xs font-medium ${subText}`}>Pauta mes</div>
+-                          <div className="font-bold font-mono-num tabular-nums text-bamba-blue dark:text-bamba-yellow">
++                          <div className="font-bold tabular-nums text-bamba-blue dark:text-bamba-yellow">
+                             {formatARS(agreedSponsors)}
+                           </div>
+                         </div>
+@@ -352,7 +352,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ ctx }) => {
+                           <div className={`text-xs font-medium ${subText}`}>
+                             Acum. a {getMonthLabel(selectedMonth).split(' ')[0].slice(0, 3)}.
+                           </div>
+-                          <div className="font-bold font-mono-num tabular-nums text-indigo-600 dark:text-indigo-400">
++                          <div className="font-bold tabular-nums text-indigo-600 dark:text-indigo-400">
+                             {formatARS(historicalIncomeTotal)}
+                           </div>
+                         </div>
+@@ -375,7 +375,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ ctx }) => {
+                             <span className="px-1.5 py-0.5 rounded bg-bamba-blue/10 text-bamba-blue dark:bg-bamba-blue/30 dark:text-blue-200 font-semibold text-xs">
+                               Fijos
+                             </span>
+-                            <span className="font-mono-num tabular-nums font-bold text-slate-800 dark:text-slate-200">
++                            <span className="tabular-nums font-bold text-slate-800 dark:text-slate-200">
+                               {formatARS(sponsorBreakdown.fixedSponsorsCollected)}
+                             </span>
+                             <span className={subText}>
+@@ -386,7 +386,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ ctx }) => {
+                             <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 font-semibold text-xs">
+                               Donantes
+                             </span>
+-                            <span className="font-mono-num tabular-nums font-bold text-slate-800 dark:text-slate-200">
++                            <span className="tabular-nums font-bold text-slate-800 dark:text-slate-200">
+                               {formatARS(sponsorBreakdown.oneTimeDonorsCollected)}
+                             </span>
+                             <span className={subText}>
+@@ -419,7 +419,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ ctx }) => {
+                           </button>
+                         ))}
+                       </div>
+-                      <span className={`text-xs font-mono-num tabular-nums font-semibold ${subText}`}>
++                      <span className={`text-xs tabular-nums font-semibold ${subText}`}>
+                         {formatARS(filteredSponsors.reduce((s, x) => s + x.sp.amount, 0))}
+                       </span>
+                     </div>
+@@ -434,8 +434,9 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ ctx }) => {
+                         filteredSponsors.map(({ sp, isPaid, historicalTotal, historicalCount, logoUrl }) => (
+                           <div
+                             key={sp.id}
+-                            className={`p-3 rounded-xl ${mutedBox} flex flex-col gap-2`}
++                            className="relative overflow-hidden p-3 pl-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col gap-2"
+                           >
++                            <span className={`absolute left-0 inset-y-0 w-1 ${isPaid ? 'bg-emerald-500' : 'bg-amber-400'}`} />
+                             <div className="flex items-center justify-between gap-2.5">
+                               <div className="flex items-center gap-2.5 min-w-0">
+                                 {logoUrl ? (
+@@ -469,7 +470,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ ctx }) => {
+                                       </span>
+                                     )}
+                                     <span className={subText}>• {sp.pntMentionsPerShow} PNT</span>
+-                                    <span className="font-mono-num tabular-nums text-indigo-600 dark:text-indigo-400 font-semibold">
++                                    <span className="tabular-nums text-indigo-600 dark:text-indigo-400 font-semibold">
+                                       • Acum. {formatARS(historicalTotal)} ({historicalCount}m)
+                                     </span>
+                                   </div>
+@@ -497,14 +498,14 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ ctx }) => {
+                             </div>
+ 
+                             <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2">
+-                              <div className="font-mono-num tabular-nums font-bold text-sm text-slate-900 dark:text-white">
++                              <div className="tabular-nums font-extrabold text-base text-slate-900 dark:text-white">
+                                 {formatARS(sp.amount)}{' '}
+                                 <span className={`text-xs font-normal ${subText}`}>/ mes</span>
+                               </div>
+ 
+                               <button
+                                 onClick={() => handleToggleSponsorPaidThisMonth(sp)}
+-                                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1 ${
++                                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer flex items-center gap-1 ${
+                                   isPaid
+                                     ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                                     : 'bg-bamba-blue hover:bg-bamba-blue-deep text-white shadow-2xs'
+@@ -527,19 +528,19 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ ctx }) => {
+                   </div>
+ 
+                   {/* Columna Derecha: Gastos y Reintegros (Extracto Bancario Filtrable) */}
+-                  <div className={`p-4 sm:p-5 rounded-2xl ${cardCls} space-y-3.5 border border-slate-200/80 dark:border-slate-800`}>
++                  <div className={`p-5 sm:p-6 rounded-3xl ${cardCls} space-y-4`}>
+                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                       <div>
+-                        <span className={`text-xs font-semibold uppercase tracking-wider ${subText}`}>
+-                          Salidas operativas • {getMonthLabel(selectedMonth)}
++                        <span className="text-xs font-bold uppercase tracking-[0.12em] text-rose-600 dark:text-rose-400">
++                          Sale plata
+                         </span>
+-                        <h2 className="text-base font-bold tracking-tight mt-0.5">
++                        <h2 className="text-lg font-extrabold tracking-tight mt-0.5">
+                           Gastos y Reintegros ({totalMovementsCount})
+                         </h2>
+                       </div>
+                       <button
+                         onClick={() => openExpenseModalForPerson()}
+-                        className={`w-full sm:w-auto px-3.5 py-2 rounded-xl ${mutedBox} hover:border-slate-300 text-xs font-semibold cursor-pointer transition text-center shrink-0`}
++                        className={`w-full sm:w-auto px-4 py-2 rounded-full ${mutedBox} hover:border-slate-300 text-xs font-semibold cursor-pointer transition text-center shrink-0`}
+                       >
+                         + Cargar gasto o reintegro
+                       </button>
+@@ -552,14 +553,14 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ ctx }) => {
+                           <div className={`text-xs font-medium uppercase tracking-wider ${subText}`}>
+                             Total salidas del mes (pagadas + previstas)
+                           </div>
+-                          <div className="text-base font-extrabold font-mono-num tabular-nums text-rose-600 dark:text-rose-400">
++                          <div className="text-2xl font-extrabold tabular-nums text-rose-600 dark:text-rose-400">
+                             {formatARS(totalAllOutflows)}
+                           </div>
+                         </div>
+                         {movementFilter !== 'all' && (
+                           <div className="text-right">
+                             <div className={`text-xs ${subText}`}>En filtro</div>
+-                            <div className="text-xs font-bold font-mono-num tabular-nums text-slate-800 dark:text-slate-100">
++                            <div className="text-xs font-bold tabular-nums text-slate-800 dark:text-slate-100">
+                               {formatARS(filteredMovementsTotal)}
+                             </div>
+                           </div>
+@@ -614,13 +615,13 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ ctx }) => {
+                         </div>
+                       )
+                     ) : (
+-                      <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800/80 overflow-hidden">
++                      <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800/80 overflow-hidden">
+                         {visibleUnpaidFixed.map((fx) => {
+                           const catMeta = getExpenseCategoryMeta(fx.category, fx.name);
+                           return (
+                             <div
+                               key={fx.id}
+-                              className="p-3 bg-white/60 dark:bg-slate-900/30 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition flex flex-col sm:flex-row sm:items-center justify-between gap-2"
++                              className="p-3 pl-3.5 border-l-4 border-l-rose-400/70 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                             >
+                               <div className="min-w-0 flex-1">
+                                 <div className="flex flex-wrap items-center gap-1.5">
+@@ -639,7 +640,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ ctx }) => {
+                               </div>
+ 
+                               <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+-                                <span className="font-mono-num tabular-nums font-bold text-xs text-rose-600 dark:text-rose-400">
++                                <span className="tabular-nums font-bold text-xs text-rose-600 dark:text-rose-400">
+                                   -{formatARS(fx.amount)}
+                                 </span>
+                                 <div className="flex items-center gap-1">
+@@ -708,7 +709,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ ctx }) => {
+                           return (
+                             <div
+                               key={tx.id}
+-                              className="p-3 bg-white/60 dark:bg-slate-900/30 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition flex flex-col sm:flex-row sm:items-center justify-between gap-2"
++                              className="p-3 pl-3.5 border-l-4 border-l-rose-400/70 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                             >
+                               <div className="min-w-0 flex-1">
+                                 <div className="flex flex-wrap items-center gap-1.5">
+@@ -737,7 +738,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ ctx }) => {
+                                 </div>
+ 
+                                 <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-xs">
+-                                  <span className={`font-mono-num ${subText}`} title="Fecha real del movimiento">
++                                  <span className={`tabular-nums ${subText}`} title="Fecha real del movimiento">
+                                     {tx.date}
+                                   </span>
+                                   {isAssignedExtra && (
+@@ -762,7 +763,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ ctx }) => {
+                               </div>
+ 
+                               <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+-                                <span className="font-mono-num tabular-nums font-bold text-xs text-rose-600 dark:text-rose-400">
++                                <span className="tabular-nums font-bold text-xs text-rose-600 dark:text-rose-400">
+                                   -{formatARS(tx.amount)}
+                                 </span>
+ 
+@@ -961,7 +962,49 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ ctx }) => {
+           {financeSubTab === 'budget' && renderBudgetContent()}
+ 
+           {/* SUB-VISTA 3: COMPROBANTES & SUELDOS */}
+-          {financeSubTab === 'payments' && renderPaymentsTable()}
++          {financeSubTab === 'payments' && (
++            <div className="space-y-5 sm:space-y-6">
++              {(() => {
++                const paidTotal = monthPayrollHistory.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
++                const withReceipt = monthPayrollHistory.filter((t) => t.receiptUrl).length;
++                const people = new Set(monthPayrollHistory.map((t) => t.relatedPersonId || t.personName)).size;
++                return (
++                  <div className="relative overflow-hidden rounded-[2rem] p-5 sm:p-7 text-white shadow-2xl shadow-bamba-blue/25 bg-[radial-gradient(120%_90%_at_100%_0%,#2D5096_0%,#16295A_40%,#0A0F1D_80%)] animate-rise">
++                    <div className="absolute -top-20 -right-16 w-64 h-64 rounded-full bg-bamba-yellow/15 blur-3xl pointer-events-none" />
++                    <div className="relative space-y-5">
++                      <div className="space-y-1">
++                        <span className="text-xs font-bold uppercase tracking-[0.12em] text-bamba-yellow">
++                          Pagado al equipo · {getMonthLabel(selectedMonth)}
++                        </span>
++                        <div className="text-4xl sm:text-5xl font-extrabold tracking-tight tabular-nums">
++                          {formatARS(paidTotal)}
++                        </div>
++                      </div>
++                      <div className="grid grid-cols-3 gap-3">
++                        {[
++                          { label: 'Pagos', value: String(monthPayrollHistory.length) },
++                          { label: 'Personas', value: String(people) },
++                          {
++                            label: 'Con comprobante',
++                            value: `${withReceipt}/${monthPayrollHistory.length}`,
++                            warn: withReceipt < monthPayrollHistory.length
++                          }
++                        ].map((k) => (
++                          <div key={k.label} className="rounded-2xl bg-white/[0.07] border border-white/10 p-3 sm:p-4">
++                            <div className="text-xs text-blue-100/80">{k.label}</div>
++                            <div className={`text-xl sm:text-2xl font-extrabold tabular-nums mt-0.5 ${k.warn ? 'text-amber-300' : ''}`}>
++                              {k.value}
++                            </div>
++                          </div>
++                        ))}
++                      </div>
++                    </div>
++                  </div>
++                );
++              })()}
++              {renderPaymentsTable()}
++            </div>
++          )}
+         </div>
+   );
+ };
+-- 
+2.43.0
+
