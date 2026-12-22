@@ -1,0 +1,1299 @@
+From f7d0a13687d482bd7c462126b954ab6a6f8cc91e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 02:45:33 +0000
+Subject: [PATCH 1/2] =?UTF-8?q?v219:=20Mapa=20del=20mes=20de=20Viajes=20y?=
+ =?UTF-8?q?=20ausencias=20redise=C3=B1ado?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0185UQBnsRmVc1PK5YDazNES
+---
+ public/sw.js                       |   2 +-
+ src/components/AbsencesManager.tsx | 443 +++++++++++++++++------------
+ 2 files changed, 265 insertions(+), 180 deletions(-)
+
+diff --git a/public/sw.js b/public/sw.js
+index 4fd9d6d..b5fc09b 100644
+--- a/public/sw.js
++++ b/public/sw.js
+@@ -1,5 +1,5 @@
+ // Bamba Streaming - Official Service Worker for Web Push & PWA Notifications
+-const CACHE_NAME = 'bamba-sw-v218';
++const CACHE_NAME = 'bamba-sw-v219';
+ 
+ // Esperamos confirmación explícita del usuario (SKIP_WAITING) antes de activar
+ // una nueva versión cuando ya hay un SW activo controlando la app.
+diff --git a/src/components/AbsencesManager.tsx b/src/components/AbsencesManager.tsx
+index ec1f17c..1aa6665 100644
+--- a/src/components/AbsencesManager.tsx
++++ b/src/components/AbsencesManager.tsx
+@@ -61,6 +61,24 @@ const SHORT_ROLE: Record<string, string> = {
+   invitado: 'Invitado'
+ };
+ 
++type ReasonToneKey = 'vacaciones' | 'viaje' | 'trabajo' | 'salud';
++
++/** Colores del mapa según el motivo de la ausencia. */
++const REASON_TONES: Record<ReasonToneKey, { label: string; bar: string; text: string }> = {
++  vacaciones: { label: 'Vacaciones', bar: 'bg-amber-400', text: 'text-amber-950' },
++  viaje: { label: 'Viaje', bar: 'bg-sky-500', text: 'text-white' },
++  trabajo: { label: 'Trabajo', bar: 'bg-indigo-500', text: 'text-white' },
++  salud: { label: 'Salud', bar: 'bg-rose-400', text: 'text-white' }
++};
++
++const reasonToneKey = (reason?: string): ReasonToneKey => {
++  const r = String(reason || '').toLowerCase();
++  if (/salud|m[eé]dic|enferm|cirug|licencia/.test(r)) return 'salud';
++  if (/trabajo|laboral|compromiso|evento|reuni/.test(r)) return 'trabajo';
++  if (/vacacion|descanso|feriado/.test(r)) return 'vacaciones';
++  return 'viaje';
++};
++
+ function getTodayLocalStr(): string {
+   return getArgentinaTodayStr();
+ }
+@@ -1774,31 +1792,103 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+           {/* =============================================================
+               VIEW 2: MAPA DEL MES (GANTT CON BARRAS CONTINUAS Y QUÓRUM)
+              ============================================================= */}
+-          {viewMode === 'timeline' && (
++          {viewMode === 'timeline' && (() => {
++            // ---- Resumen del mes para el encabezado del mapa ----
++            const personDaysAway = monthDays.reduce(
++              (acc, d) =>
++                acc +
++                planningMembers.filter((m) => Boolean(getAbsenceForMemberOnDate(m.id, d.date))).length,
++              0
++            );
++            const membersAway = new Set(monthAbsences.map((a) => a.memberId)).size;
++            const tuesdaysInMonth = monthDays.filter((d) => d.isTuesday);
++            const riskyTuesdays = tuesdaysInMonth.filter((d) => {
++              if (totalActiveConductors === 0) return false;
++              const away = allActivePlanningMembers.filter(
++                (m) => m.role === 'conductor' && Boolean(getAbsenceForMemberOnDate(m.id, d.date))
++              ).length;
++              return totalActiveConductors - away < quorumMin;
++            }).length;
++            const fullCover = tuesdaysInMonth.length - riskyTuesdays;
++
++            const conductorsRows = timelineMembers.filter((m) => m.role === 'conductor');
++            const staffRows = timelineMembers.filter((m) => m.role !== 'conductor');
++            const groups =
++              roleFilter === 'all' && conductorsRows.length > 0 && staffRows.length > 0
++                ? [
++                    { key: 'cond', label: 'Conductores', members: conductorsRows },
++                    { key: 'staff', label: typeof window !== 'undefined' && window.innerWidth < 640 ? 'Staff' : 'Producción y staff', members: staffRows }
++                  ]
++                : [{ key: 'all', label: '', members: timelineMembers }];
++
++            const isNarrow = typeof window !== 'undefined' && window.innerWidth < 640;
++            const nameColW = isNarrow ? 116 : 180;
++            const dayCellBg = (d: (typeof monthDays)[number], isSelected: boolean) =>
++              isSelected
++                ? 'bg-bamba-blue/[0.10] dark:bg-bamba-blue/25'
++                : d.isToday
++                ? 'bg-emerald-500/[0.07]'
++                : d.isTuesday || d.hasScheduledLive
++                ? 'bg-bamba-blue/[0.045] dark:bg-bamba-yellow/[0.05]'
++                : d.isWeekend
++                ? 'bg-slate-50 dark:bg-slate-800/30'
++                : '';
++
++            return (
+             <div className={`rounded-3xl ${cardCls} overflow-hidden shadow-xs`}>
+-              {/* Legend bar */}
+-              <div className="px-4 py-2.5 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+-                <div className="flex items-center gap-3 flex-wrap">
+-                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-300">
+-                    <span className="w-3 h-3 rounded bg-emerald-500/25 border border-emerald-500/50 inline-block" />
+-                    Disponible
+-                  </span>
+-                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-300">
+-                    <span className="w-4 h-3 rounded bg-amber-500 inline-block" />
+-                    De viaje / Vacaciones
+-                  </span>
++              {/* Encabezado del mapa: resumen del mes + leyenda */}
++              <div className="px-4 sm:px-5 pt-4 pb-3.5 border-b border-slate-100 dark:border-slate-800 space-y-3">
++                <div className="flex flex-wrap items-end justify-between gap-3">
++                  <div className="min-w-0">
++                    <div className="text-xs font-bold uppercase tracking-[0.12em] text-bamba-blue dark:text-bamba-yellow">
++                      Mapa de {getMonthLabel(activeMonth)}
++                    </div>
++                    <p className={`text-xs ${subText} mt-0.5`}>
++                      Tocá un día para ver quién está, o una barra para editar el viaje.
++                    </p>
++                  </div>
++                  <div className="grid grid-cols-3 gap-2 w-full sm:w-auto">
++                    <div className="px-3 sm:px-3.5 py-2 rounded-2xl bg-slate-50 dark:bg-slate-800/60 min-w-0">
++                      <div className="text-[11px] font-bold uppercase tracking-[0.1em] text-slate-500 dark:text-slate-400">De viaje</div>
++                      <div className="text-lg font-black tabular-nums text-slate-900 dark:text-white leading-tight">
++                        {membersAway}
++                        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400"> {membersAway === 1 ? 'persona' : 'personas'}</span>
++                      </div>
++                    </div>
++                    <div className="px-3 sm:px-3.5 py-2 rounded-2xl bg-slate-50 dark:bg-slate-800/60 min-w-0">
++                      <div className="text-[11px] font-bold uppercase tracking-[0.1em] text-slate-500 dark:text-slate-400 whitespace-nowrap">Días fuera</div>
++                      <div className="text-lg font-black tabular-nums text-slate-900 dark:text-white leading-tight">
++                        {personDaysAway}
++                        <span className="hidden sm:inline text-xs font-semibold text-slate-500 dark:text-slate-400"> en total</span>
++                      </div>
++                    </div>
++                    <div className={`px-3 sm:px-3.5 py-2 rounded-2xl min-w-0 ${riskyTuesdays > 0 ? 'bg-rose-500/[0.08]' : 'bg-emerald-500/[0.08]'}`}>
++                      <div className={`text-[11px] font-bold uppercase tracking-[0.1em] ${riskyTuesdays > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
++                        {broadcastTitleWord}
++                      </div>
++                      <div className="text-lg font-black tabular-nums text-slate-900 dark:text-white leading-tight">
++                        {fullCover}/{tuesdaysInMonth.length}
++                        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400"> ok</span>
++                      </div>
++                    </div>
++                  </div>
++                </div>
++                <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-xs text-slate-600 dark:text-slate-300">
++                  {(['vacaciones', 'viaje', 'trabajo', 'salud'] as const).map((k) => (
++                    <span key={k} className="inline-flex items-center gap-1.5 font-semibold">
++                      <span className={`w-5 h-2.5 rounded-full ${REASON_TONES[k].bar}`} />
++                      {REASON_TONES[k].label}
++                    </span>
++                  ))}
+                   <span className="inline-flex items-center gap-1.5 font-semibold text-bamba-blue dark:text-bamba-yellow">
+-                    <span className="w-3 h-3 rounded bg-bamba-blue/20 border border-bamba-blue/50 inline-block" />
+-                    Martes (Programa)
++                    <span className="w-2.5 h-2.5 rounded-sm bg-bamba-blue/15 dark:bg-bamba-yellow/20" />
++                    {broadcastTitleWord} de programa
+                   </span>
+                   <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-400">
+-                    <span className="w-0.5 h-3.5 bg-emerald-500 inline-block rounded-full" />
++                    <span className="w-0.5 h-3 rounded-full bg-emerald-500" />
+                     Hoy
+                   </span>
+                 </div>
+-                <span className="text-xs text-slate-600 dark:text-slate-400">
+-                  Tocá cualquier día para inspeccionar disponibles o una barra para editar
+-                </span>
+               </div>
+ 
+               {timelineMembers.length === 0 ? (
+@@ -1811,68 +1901,91 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                   </p>
+                 </div>
+               ) : (
+-                <div className="overflow-x-auto">
+-                  <table className="w-full border-collapse text-xs select-none">
++                <div
++                  className="overflow-x-auto [-webkit-overflow-scrolling:touch]"
++                  ref={(el) => {
++                    // En pantallas chicas, arrancamos el mapa mostrando hoy.
++                    if (!el || el.dataset.scrolled === activeMonth) return;
++                    el.dataset.scrolled = activeMonth;
++                    const todayIdx = monthDays.findIndex((d) => d.isToday);
++                    if (todayIdx > 3 && el.scrollWidth > el.clientWidth) {
++                      el.scrollLeft = Math.max(0, (todayIdx - 2) * 28);
++                    }
++                  }}
++                >
++                  <table
++                    className="w-full table-fixed border-collapse text-xs select-none"
++                    style={{ minWidth: `${nameColW + monthDays.length * 28}px` }}
++                  >
++                    <colgroup>
++                      <col style={{ width: `${nameColW}px` }} />
++                      {monthDays.map((d) => (
++                        <col key={d.date} />
++                      ))}
++                    </colgroup>
+                     <thead>
+-                      <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70">
+-                        <th className="sticky left-0 z-20 bg-slate-50 dark:bg-slate-800 text-left px-3 py-2 min-w-[160px] sm:min-w-[185px] border-r border-slate-200 dark:border-slate-700 font-bold text-slate-700 dark:text-slate-200">
+-                          Integrante ({timelineMembers.length})
++                      <tr>
++                        <th className="sticky left-0 z-20 bg-white dark:bg-slate-900 text-left pl-3 sm:pl-4 pr-2 sm:pr-3 py-2.5 font-bold text-slate-500 dark:text-slate-400 text-[11px] uppercase tracking-[0.1em]">
++                          Equipo · {timelineMembers.length}
+                         </th>
+                         {monthDays.map((d) => {
+                           const isSelected = inspectedDate === d.date;
+                           return (
+                             <th
+                               key={d.date}
+-                              onClick={() =>
+-                                setInspectedDate((prev) => (prev === d.date ? null : d.date))
+-                              }
+-                              title={`${formatEpisodeDate(d.date)} — Click para ver disponibles`}
+-                              className={`px-0.5 py-1.5 text-center min-w-[28px] cursor-pointer transition border-r border-slate-100/80 dark:border-slate-800/80 relative ${
+-                                isSelected
+-                                  ? 'bg-bamba-blue text-white'
+-                                  : d.isToday
+-                                  ? 'bg-emerald-500/20 text-emerald-900 dark:text-emerald-200 border-x-2 border-x-emerald-500'
+-                                  : d.isTuesday || d.hasScheduledLive
+-                                  ? 'bg-bamba-blue/12 dark:bg-bamba-yellow/15 text-bamba-blue dark:text-bamba-yellow'
+-                                  : d.isWeekend
+-                                  ? 'bg-slate-100/80 dark:bg-slate-800/90 text-slate-500 dark:text-slate-400'
+-                                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-700/60'
+-                              }`}
++                              onClick={() => setInspectedDate((prev) => (prev === d.date ? null : d.date))}
++                              title={`${formatEpisodeDate(d.date)}: tocá para ver quién está`}
++                              className={`px-0 py-2 text-center min-w-[30px] cursor-pointer transition relative ${dayCellBg(d, isSelected)}`}
+                             >
+-                              {d.isToday ? (
+-                                <div className="text-[11px] font-black uppercase tracking-tighter bg-emerald-600 text-white rounded px-0.5 leading-tight">
+-                                  HOY
+-                                </div>
+-                              ) : (
+-                                <div className="text-[11px] font-bold leading-none opacity-80">
+-                                  {d.dowInitial}
+-                                </div>
+-                              )}
+-                              <div className="text-xs tabular-nums font-extrabold leading-tight mt-0.5">
++                              <div
++                                className={`text-[10px] font-bold leading-none uppercase ${
++                                  d.isTuesday || d.hasScheduledLive
++                                    ? 'text-bamba-blue dark:text-bamba-yellow'
++                                    : 'text-slate-400 dark:text-slate-500'
++                                }`}
++                              >
++                                {d.dowInitial}
++                              </div>
++                              <div
++                                className={`mx-auto mt-1 w-6 h-6 rounded-full flex items-center justify-center text-xs tabular-nums font-extrabold ${
++                                  isSelected
++                                    ? 'bg-bamba-blue text-white'
++                                    : d.isToday
++                                    ? 'bg-emerald-500 text-white'
++                                    : d.isTuesday || d.hasScheduledLive
++                                    ? 'text-bamba-blue dark:text-bamba-yellow'
++                                    : d.isWeekend
++                                    ? 'text-slate-400 dark:text-slate-500'
++                                    : 'text-slate-700 dark:text-slate-200'
++                                }`}
++                              >
+                                 {d.day}
+                               </div>
+-                              {(d.isTuesday || d.hasScheduledLive) && (
+-                                <div
+-                                  className={`w-1.5 h-1.5 rounded-full mx-auto mt-0.5 ${
+-                                    isSelected
+-                                      ? 'bg-bamba-yellow'
+-                                      : 'bg-bamba-blue dark:bg-bamba-yellow'
+-                                  }`}
+-                                />
+-                              )}
+                             </th>
+                           );
+                         })}
+                       </tr>
+                     </thead>
+ 
+-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+-                      {timelineMembers.map((member) => {
++                    <tbody>
++                      {groups.map((group) => (
++                        <React.Fragment key={group.key}>
++                          {group.label && (
++                            <tr>
++                              <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 pl-3 sm:pl-4 pr-2 sm:pr-3 pt-3 pb-1 text-[11px] font-bold uppercase tracking-[0.1em] text-slate-400 dark:text-slate-500 border-t border-slate-100 dark:border-slate-800">
++                                {group.label}
++                              </td>
++                              {monthDays.map((d) => (
++                                <td key={d.date} className={`border-t border-slate-100 dark:border-slate-800 ${dayCellBg(d, inspectedDate === d.date)} ${d.isToday ? 'shadow-[inset_1px_0_0_#10b981,inset_-1px_0_0_#10b981]' : ''}`} />
++                              ))}
++                            </tr>
++                          )}
++                          {group.members.map((member) => {
+                         const memberMonthAbsences = monthAbsences.filter(
+                           (a) => a.memberId === member.id
+                         );
+ 
+-                        // Build contiguous segments (continuous colSpan bars for consecutive absent days)
++                        // Segmentos contiguos: barras continuas para días seguidos de ausencia
+                         const segments: Array<
+                           | {
+                               type: 'absent';
+@@ -1895,10 +2008,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                           if (abs) {
+                             let j = i + 1;
+                             while (j < monthDays.length) {
+-                              const nextAbs = getAbsenceForMemberOnDate(
+-                                member.id,
+-                                monthDays[j].date
+-                              );
++                              const nextAbs = getAbsenceForMemberOnDate(member.id, monthDays[j].date);
+                               if (nextAbs && nextAbs.id === abs.id) {
+                                 j++;
+                               } else {
+@@ -1921,20 +2031,12 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                         }
+ 
+                         return (
+-                          <tr
+-                            key={member.id}
+-                            className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors"
+-                          >
+-                            {/* Sticky member name */}
+-                            <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 px-3 py-2 border-r border-slate-200 dark:border-slate-800">
+-                              <div className="flex items-center gap-2 min-w-0">
+-                                <div className="w-6 h-6 rounded-lg bg-bamba-blue/15 text-bamba-blue dark:bg-bamba-yellow/20 dark:text-bamba-yellow flex items-center justify-center font-bold text-xs shrink-0 overflow-hidden">
++                          <tr key={member.id} className="group/row">
++                            <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 pl-3 sm:pl-4 pr-2 sm:pr-3 py-1.5">
++                              <div className="flex items-center gap-2.5 min-w-0">
++                                <div className="hidden sm:flex w-8 h-8 rounded-full bg-bamba-blue/10 text-bamba-blue dark:bg-bamba-yellow/15 dark:text-bamba-yellow items-center justify-center font-bold text-xs shrink-0 overflow-hidden">
+                                   {member.avatarUrl ? (
+-                                    <img
+-                                      src={member.avatarUrl}
+-                                      alt=""
+-                                      className="w-full h-full object-cover"
+-                                    />
++                                    <img src={member.avatarUrl} alt="" className="w-full h-full object-cover" />
+                                   ) : (
+                                     member.name.charAt(0).toUpperCase()
+                                   )}
+@@ -1943,19 +2045,15 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                                   <div className="font-bold text-xs text-slate-900 dark:text-white truncate">
+                                     {member.name}
+                                   </div>
+-                                  <div className="text-xs text-slate-500 dark:text-slate-400 truncate flex items-center gap-1">
+-                                    <span>{SHORT_ROLE[member.role] || member.role}</span>
+-                                    {memberMonthAbsences.length > 0 && (
+-                                      <span className="text-amber-700 dark:text-amber-400 font-bold">
+-                                        • ✈️
+-                                      </span>
+-                                    )}
++                                  <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
++                                    {memberMonthAbsences.length > 0
++                                      ? `${SHORT_ROLE[member.role] || member.role} · ${memberMonthAbsences.length === 1 ? '1 viaje' : `${memberMonthAbsences.length} viajes`}`
++                                      : SHORT_ROLE[member.role] || member.role}
+                                   </div>
+                                 </div>
+                               </div>
+                             </td>
+ 
+-                            {/* Contiguous Gantt segments */}
+                             {segments.map((seg) => {
+                               if (seg.type === 'available') {
+                                 const d = seg.dayObj;
+@@ -1963,133 +2061,121 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                                 return (
+                                   <td
+                                     key={d.date}
+-                                    onClick={() =>
+-                                      setInspectedDate((prev) =>
+-                                        prev === d.date ? null : d.date
+-                                      )
+-                                    }
+-                                    title={`✅ ${member.name} disponible el ${formatEpisodeDate(d.date)}`}
+-                                    className={`p-0.5 text-center cursor-pointer border-r border-slate-100/70 dark:border-slate-800/70 ${
+-                                      d.isToday
+-                                        ? 'border-x-2 border-x-emerald-500/70 bg-emerald-500/[0.06]'
+-                                        : isSelected
+-                                        ? 'bg-bamba-blue/15 dark:bg-bamba-blue/30'
+-                                        : d.isTuesday || d.hasScheduledLive
+-                                        ? 'bg-bamba-blue/[0.05] dark:bg-bamba-yellow/[0.06]'
+-                                        : d.isWeekend
+-                                        ? 'bg-slate-50/80 dark:bg-slate-800/30'
+-                                        : ''
++                                    onClick={() => setInspectedDate((prev) => (prev === d.date ? null : d.date))}
++                                    title={`${member.name} está el ${formatEpisodeDate(d.date)}`}
++                                    className={`p-0 cursor-pointer transition group-hover/row:bg-slate-100/50 dark:group-hover/row:bg-slate-800/30 ${dayCellBg(d, isSelected)} ${
++                                      d.isToday ? 'shadow-[inset_1px_0_0_#10b981,inset_-1px_0_0_#10b981]' : ''
+                                     }`}
+                                   >
+-                                    <div className="h-6 w-full flex items-center justify-center">
+-                                      <span
+-                                        className={`w-1.5 h-1.5 rounded-full ${
+-                                          d.isTuesday || d.hasScheduledLive
+-                                            ? 'bg-emerald-500/80'
+-                                            : 'bg-emerald-500/25'
+-                                        }`}
+-                                      />
+-                                    </div>
++                                    <div className="h-10" />
+                                   </td>
+                                 );
+                               }
+ 
+                               const { absence, span, startsInMonth, endsInMonth, startIdx } = seg;
+-                              const totalDays = countInclusiveDays(
+-                                absence.startDate,
+-                                absence.endDate
+-                              );
++                              const totalDays = countInclusiveDays(absence.startDate, absence.endDate);
++                              const tone = REASON_TONES[reasonToneKey(absence.reason)];
+                               const roundedCls =
+                                 startsInMonth && endsInMonth
+-                                  ? 'rounded-md'
++                                  ? 'rounded-full'
+                                   : startsInMonth
+-                                  ? 'rounded-l-md'
++                                  ? 'rounded-l-full'
+                                   : endsInMonth
+-                                  ? 'rounded-r-md'
++                                  ? 'rounded-r-full'
+                                   : 'rounded-none';
+ 
+-                              return (
+-                                <td
+-                                  key={`${absence.id}-${startIdx}`}
+-                                  colSpan={span}
+-                                  className="p-0.5 align-middle relative group"
+-                                >
+-                                  <button
+-                                    type="button"
+-                                    onClick={() => openEditAbsenceModal(absence)}
+-                                    title={`${member.name} · ${absence.reason} · ${formatShortDDMM(absence.startDate)} al ${formatShortDDMM(absence.endDate)} (${totalDays} días)`}
+-                                    className={`h-6 w-full px-1.5 bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-600 hover:to-amber-500 text-slate-950 font-bold text-xs flex items-center justify-center gap-1 cursor-pointer transition shadow-2xs overflow-hidden ${roundedCls}`}
++                              return Array.from({ length: span }, (_, k) => {
++                                const d = monthDays[startIdx + k];
++                                const isSelected = inspectedDate === d.date;
++                                return (
++                                  <td
++                                    key={`${absence.id}-${d.date}`}
++                                    className={`p-0 relative ${dayCellBg(d, isSelected)} ${
++                                      d.isToday ? 'shadow-[inset_1px_0_0_#10b981,inset_-1px_0_0_#10b981]' : ''
++                                    } ${k === 0 ? 'group z-[5]' : ''}`}
+                                   >
+-                                    {span >= 3 ? (
+-                                      <span className="truncate leading-none">
+-                                        {absence.reason}
+-                                      </span>
+-                                    ) : (
+-                                      <span className="text-xs leading-none">✈️</span>
++                                    <div className="h-10" />
++                                    {k === 0 && (
++                                      <>
++                                        <button
++                                          type="button"
++                                          onClick={() => openEditAbsenceModal(absence)}
++                                          title={`${member.name} · ${absence.reason} · ${formatShortDDMM(absence.startDate)} al ${formatShortDDMM(absence.endDate)} (${totalDays} días)`}
++                                          style={{ width: `calc(${span * 100}% - 4px)` }}
++                                          className={`absolute left-0.5 top-1.5 h-7 px-2.5 ${tone.bar} ${tone.text} font-bold text-xs flex items-center gap-1.5 cursor-pointer transition hover:brightness-95 shadow-sm overflow-hidden ${roundedCls}`}
++                                        >
++                                          {!startsInMonth && <span aria-hidden className="opacity-60">‹</span>}
++                                          {span >= 3 ? (
++                                            <span className="truncate leading-none">
++                                              {absence.reason}
++                                              {span >= 6 && (
++                                                <span className="font-semibold opacity-70">
++                                                  {' '}· {formatShortDDMM(absence.startDate)}–{formatShortDDMM(absence.endDate)}
++                                                </span>
++                                              )}
++                                            </span>
++                                          ) : (
++                                            <Plane className="w-3.5 h-3.5 mx-auto" />
++                                          )}
++                                          {!endsInMonth && <span aria-hidden className="ml-auto opacity-60">›</span>}
++                                        </button>
++                                        <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute bottom-full left-0 mb-1 z-40 w-max max-w-[240px] px-3 py-2 rounded-2xl bg-slate-900 text-white text-xs shadow-xl ring-1 ring-white/10 text-left">
++                                          <div className="font-extrabold text-bamba-yellow truncate">{member.name}</div>
++                                          <div className="font-semibold text-white truncate">{absence.reason}</div>
++                                          <div className="text-xs text-slate-300 mt-0.5 tabular-nums">
++                                            {formatShortDDMM(absence.startDate)} → {formatShortDDMM(absence.endDate)} · {totalDays}{' '}
++                                            {totalDays === 1 ? 'día' : 'días'}
++                                          </div>
++                                        </div>
++                                      </>
+                                     )}
+-                                  </button>
+-
+-                                  {/* Enriched Hover Tooltip */}
+-                                  <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-40 w-max max-w-[230px] px-3 py-2 rounded-xl bg-slate-900 dark:bg-slate-800 text-white text-xs shadow-xl border border-slate-700 text-left">
+-                                    <div className="font-extrabold text-amber-300 truncate">
+-                                      {member.name}
+-                                    </div>
+-                                    <div className="font-semibold text-white truncate">
+-                                      {absence.reason}
+-                                    </div>
+-                                    <div className="text-xs text-slate-300 mt-0.5 tabular-nums">
+-                                      {formatShortDDMM(absence.startDate)} →{' '}
+-                                      {formatShortDDMM(absence.endDate)} · {totalDays}{' '}
+-                                      {totalDays === 1 ? 'día' : 'días'}
+-                                    </div>
+-                                  </div>
+-                                </td>
+-                              );
++                                  </td>
++                                );
++                              });
+                             })}
+                           </tr>
+                         );
+                       })}
++                        </React.Fragment>
++                      ))}
+                     </tbody>
+ 
+-                    {/* Sticky Quórum Summary Footer Row */}
++                    {/* Fila de quórum */}
+                     <tfoot>
+-                      <tr className="border-t-2 border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/90">
+-                        <td className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-800 px-3 py-2 border-r border-slate-200 dark:border-slate-700">
++                      <tr className="border-t border-slate-200 dark:border-slate-700">
++                        <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 pl-3 sm:pl-4 pr-2 sm:pr-3 py-2.5">
+                           <div className="font-extrabold text-xs text-slate-800 dark:text-slate-100">
+-                            Quórum {broadcastTitleWord} (Cond.)
++                            ¿Cuántos están?
+                           </div>
+                           <div className="text-[11px] text-slate-500 dark:text-slate-400">
+-                            Otros días: total disp.
++                            Conductores en {broadcastTitleWord.toLowerCase()}
+                           </div>
+                         </td>
+                         {monthDays.map((d) => {
++                          const isSelected = inspectedDate === d.date;
+                           if (d.isTuesday && totalActiveConductors > 0) {
+                             const condAway = allActivePlanningMembers.filter(
+-                              (m) =>
+-                                m.role === 'conductor' &&
+-                                Boolean(getAbsenceForMemberOnDate(m.id, d.date))
++                              (m) => m.role === 'conductor' && Boolean(getAbsenceForMemberOnDate(m.id, d.date))
+                             ).length;
+                             const condAvail = totalActiveConductors - condAway;
+                             const colorCls =
+                               condAvail >= totalActiveConductors
+-                                ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
++                                ? 'bg-emerald-500 text-white'
+                                 : condAvail >= quorumMin
+-                                ? 'bg-sky-500/15 text-sky-800 dark:text-sky-300'
++                                ? 'bg-sky-500 text-white'
+                                 : condAvail > criticalThreshold
+-                                ? 'bg-amber-500/20 text-amber-900 dark:text-amber-300'
+-                                : 'bg-rose-500/20 text-rose-700 dark:text-rose-300';
++                                ? 'bg-amber-400 text-amber-950'
++                                : 'bg-rose-500 text-white';
+                             return (
+                               <td
+                                 key={d.date}
+-                                onClick={() =>
+-                                  setInspectedDate((prev) => (prev === d.date ? null : d.date))
+-                                }
+-                                title={`Martes ${formatShortDDMM(d.date)}: ${condAvail}/${totalActiveConductors} conductores disponibles`}
+-                                className={`py-2 text-center tabular-nums font-black text-xs cursor-pointer border-r border-slate-200/80 dark:border-slate-700/80 ${colorCls} ${
+-                                  d.isToday ? 'border-x-2 border-x-emerald-500' : ''
+-                                }`}
++                                onClick={() => setInspectedDate((prev) => (prev === d.date ? null : d.date))}
++                                title={`${formatShortDDMM(d.date)}: ${condAvail} de ${totalActiveConductors} conductores`}
++                                className={`py-2 px-0.5 text-center cursor-pointer ${dayCellBg(d, isSelected)}`}
+                               >
+-                                {condAvail}/{totalActiveConductors}
++                                <span className={`inline-flex items-center justify-center min-w-[26px] h-6 px-1 rounded-full text-[11px] font-black tabular-nums shadow-xs ${colorCls}`}>
++                                  {condAvail}/{totalActiveConductors}
++                                </span>
+                               </td>
+                             );
+                           }
+@@ -2101,12 +2187,10 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                           return (
+                             <td
+                               key={d.date}
+-                              onClick={() =>
+-                                setInspectedDate((prev) => (prev === d.date ? null : d.date))
+-                              }
+-                              title={`${availCount}/${planningMembers.length} disponibles el ${formatEpisodeDate(d.date)}`}
+-                              className={`py-2 text-center tabular-nums font-bold text-xs text-slate-600 dark:text-slate-300 cursor-pointer border-r border-slate-100/80 dark:border-slate-800/80 ${
+-                                d.isToday ? 'border-x-2 border-x-emerald-500 bg-emerald-500/10' : ''
++                              onClick={() => setInspectedDate((prev) => (prev === d.date ? null : d.date))}
++                              title={`${availCount} de ${planningMembers.length} disponibles el ${formatEpisodeDate(d.date)}`}
++                              className={`py-2 text-center tabular-nums text-xs cursor-pointer ${dayCellBg(d, isSelected)} ${
++                                awayCount > 0 ? 'font-bold text-amber-700 dark:text-amber-400' : 'font-semibold text-slate-400 dark:text-slate-500'
+                               }`}
+                             >
+                               {availCount}
+@@ -2119,7 +2203,8 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                 </div>
+               )}
+             </div>
+-          )}
++            );
++          })()}
+         </>
+       )}
+ 
+-- 
+2.43.0
+
+
+From b7f7aef7d2ff7200085403c626214516c8db1558 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 02:51:57 +0000
+Subject: [PATCH 2/2] =?UTF-8?q?v220:=20Presupuesto=20mensual=20con=20condu?=
+ =?UTF-8?q?ctores=20seg=C3=BAn=20asistencia=20real,=20caja=20del=20mes=20y?=
+ =?UTF-8?q?=20tarjetas=20unificadas?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0185UQBnsRmVc1PK5YDazNES
+---
+ public/sw.js |   2 +-
+ src/App.tsx  | 470 +++++++++++++++++++++++++++++++++------------------
+ 2 files changed, 304 insertions(+), 168 deletions(-)
+
+diff --git a/public/sw.js b/public/sw.js
+index b5fc09b..f977b50 100644
+--- a/public/sw.js
++++ b/public/sw.js
+@@ -1,5 +1,5 @@
+ // Bamba Streaming - Official Service Worker for Web Push & PWA Notifications
+-const CACHE_NAME = 'bamba-sw-v219';
++const CACHE_NAME = 'bamba-sw-v220';
+ 
+ // Esperamos confirmación explícita del usuario (SKIP_WAITING) antes de activar
+ // una nueva versión cuando ya hay un SW activo controlando la app.
+diff --git a/src/App.tsx b/src/App.tsx
+index e6b1a17..4a2934e 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -91,7 +91,10 @@ import {
+   HardDrive,
+   ClipboardCheck,
+   Volume2,
+-  VolumeX
++  VolumeX,
++  ShoppingBag,
++  Repeat,
++  ArrowDownLeft,
+ } from 'lucide-react';
+ import {
+   TeamMember,
+@@ -1309,7 +1312,9 @@ export function App() {
+     fixed: boolean;
+     conductors: boolean;
+     expenses: boolean;
+-  }>({ fixed: true, conductors: true, expenses: true });
++    cashIn: boolean;
++    cashOut: boolean;
++  }>({ fixed: true, conductors: true, expenses: true, cashIn: false, cashOut: false });
+ 
+   // Fixed Expenses (Gastos Fijos Mensuales, ej: Verificación de Instagram) State
+   const [showFixedExpenseForm, setShowFixedExpenseForm] = useState(false);
+@@ -2241,7 +2246,45 @@ export function App() {
+     0
+   );
+ 
+-  const projectedConductorsMonthly = costOneShowConductorsFullTable * plannedShowsPerMonth;
++  // Martes con programa del mes (sin los marcados como descanso).
++  const showTuesdayDatesInMonth = (monthTuesdays?.dates || []).filter(
++    (d) => !episodes.some((ep) => ep.date === d && ep.eventType === 'rest')
++  );
++
++  /**
++   * Martes que se le pagan a cada conductor en el mes:
++   * - martes ya emitidos: los que realmente estuvo (asistencia del programa);
++   * - martes que vienen: todos, menos los que cae en un viaje o ausencia cargada.
++   * Si se fijó a mano la cantidad de emisiones, manda ese número para todos.
++   */
++  const getConductorMonthPlan = (m: TeamMember) => {
++    if (customShowsOverride != null) {
++      return { shows: customShowsOverride, missed: [] as { date: string; reason: string }[] };
++    }
++    let shows = 0;
++    const missed: { date: string; reason: string }[] = [];
++    showTuesdayDatesInMonth.forEach((d) => {
++      const ep = episodes.find(
++        (e) => e.date === d && e.eventType !== 'rest' && e.eventType !== 'meeting' && e.status !== 'cancelled'
++      );
++      // Solo usamos la asistencia si el programa ya se emitió y tiene la mesa cargada.
++      if (ep && d <= todayStr && hasEpisodeOccurred(ep) && (ep.attendeeIds?.length || 0) > 0) {
++        if (didMemberAttendEpisode(ep, m.id)) shows += 1;
++        else missed.push({ date: d, reason: ep.declinedReasons?.[m.id] || 'No estuvo' });
++        return;
++      }
++      const abs = getMemberAbsenceOnDate(conductorAbsences, m.id, d);
++      if (abs) missed.push({ date: d, reason: abs.reason || 'Ausencia' });
++      else shows += 1;
++    });
++    return { shows, missed };
++  };
++
++  const projectedConductorsMonthly = perShowMembers.reduce(
++    (sum, m) => sum + getMemberRateForMonth(m, selectedMonth) * getConductorMonthPlan(m).shows,
++    0
++  );
++  const fullTableConductorsMonthly = costOneShowConductorsFullTable * plannedShowsPerMonth;
+ 
+   const actualConductorsMonthly = perShowMembers.reduce(
+     (acc, m) => acc + getMemberStats(m).basePay,
+@@ -8071,13 +8114,21 @@ export function App() {
+         id: 'fixed',
+         label: 'Sueldos Fijos',
+         amount: totalFixedStaffMonthly,
++        paid: fixedMonthlyMembers.reduce((acc, m) => {
++          const st = getMemberStats(m);
++          return acc + (st.isSalaryPaid ? st.paymentTx?.amount || getMemberRateForMonth(m, selectedMonth) : 0);
++        }, 0),
+         color: '#2D5096',
+         dotCls: 'bg-bamba-blue'
+       },
+       {
+         id: 'conductors',
+-        label: `Conductores (${plannedShowsPerMonth} martes)`,
++        label: 'Conductores',
+         amount: projectedConductorsMonthly,
++        paid: perShowMembers.reduce((acc, m) => {
++          const st = getMemberStats(m);
++          return acc + (st.isSalaryPaid ? st.paymentTx?.amount || 0 : 0);
++        }, 0),
+         color: '#E6AC3C',
+         dotCls: 'bg-bamba-yellow'
+       },
+@@ -8085,6 +8136,7 @@ export function App() {
+         id: 'expenses',
+         label: 'Gastos del Proyecto',
+         amount: totalProjectExpensesMonthly,
++        paid: paidExpensesMonthly + paidReimbursementsMonthly,
+         color: '#F43F5E',
+         dotCls: 'bg-rose-500'
+       }
+@@ -8134,7 +8186,7 @@ export function App() {
+         ? 'Cobrados'
+         : 'Total pautado';
+ 
+-    const toggleBudgetCard = (key: 'fixed' | 'conductors' | 'expenses') => {
++    const toggleBudgetCard = (key: 'fixed' | 'conductors' | 'expenses' | 'cashIn' | 'cashOut') => {
+       setBudgetExpandedCards((prev) => ({ ...prev, [key]: !prev[key] }));
+     };
+ 
+@@ -8344,127 +8396,187 @@ export function App() {
+               </div>
+             </div>
+ 
+-            <div className="flex-1 w-full space-y-3">
++            <div className="flex-1 w-full space-y-4">
+               {costSegments.map((seg) => {
+                 const pct = donutTotal > 0 ? Math.round((seg.amount / donutTotal) * 100) : 0;
++                const paidPct = seg.amount > 0 ? Math.min(100, Math.round((seg.paid / seg.amount) * 100)) : 0;
+                 return (
+-                  <div key={seg.id} className="space-y-1">
++                  <div key={seg.id} className="space-y-1.5">
+                     <div className="flex items-center justify-between gap-2 text-xs">
+                       <span className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-200 min-w-0">
+                         <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${seg.dotCls}`} />
+                         <span className="truncate">{seg.label}</span>
++                        <span className={`font-medium ${subText}`}>{pct}%</span>
+                       </span>
+-                      <span className="tabular-nums font-bold text-slate-900 dark:text-white shrink-0">
+-                        {formatARS(seg.amount)} <span className={`font-medium ${subText}`}>({pct}%)</span>
++                      <span className={`tabular-nums text-xs shrink-0 ${subText}`}>
++                        pagado <span className="font-bold text-slate-900 dark:text-white">{paidPct}%</span>
+                       </span>
+                     </div>
+-                    <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
++                    <div className="w-full h-2 rounded-full overflow-hidden" style={{ backgroundColor: `${seg.color}26` }}>
+                       <div
+                         className="h-full rounded-full transition-all duration-300"
+-                        style={{ width: `${pct}%`, backgroundColor: seg.color }}
++                        style={{ width: `${paidPct}%`, backgroundColor: seg.color }}
+                       />
+                     </div>
+                   </div>
+                 );
+               })}
++              <p className={`text-xs ${subText}`}>
++                La barra muestra cuánto de cada parte ya se pagó.
++              </p>
+             </div>
+           </div>
+         </div>
+ 
+-        {/* Derecha: Barras Comparativas — Planificado vs. caja real */}
+-        <div className={`p-4 sm:p-6 rounded-3xl ${cardCls} flex flex-col gap-5`}>
+-          <div>
+-            <span className="text-xs font-bold uppercase tracking-[0.12em] text-bamba-blue dark:text-bamba-yellow">
+-              Plan vs. realidad
+-            </span>
+-            <h3 className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white mt-0.5">
+-              Planificado vs. caja real
+-            </h3>
+-          </div>
+-
+-          <div className="space-y-4">
+-            {/* Grupo Ingresos */}
+-            <div className="space-y-2">
+-              <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+-                Ingresos (Sponsors & Donantes)
+-              </div>
++        {/* Derecha: Caja del mes — qué entró, qué salió y qué falta */}
++        {(() => {
++          const pendingIn = sponsorsWithStatus
++            .filter((x) => !x.isPaid && x.sp.amount > 0)
++            .sort((x, y) => y.sp.amount - x.sp.amount);
++          const pendingInTotal = pendingIn.reduce((acc, x) => acc + x.sp.amount, 0);
++
++          const payrollOut = [
++            ...fixedMonthlyMembers.map((m) => ({
++              id: m.id,
++              name: m.name,
++              amount: getMemberRateForMonth(m, selectedMonth),
++              paid: getMemberStats(m).isSalaryPaid
++            })),
++            ...perShowMembers.map((m) => ({
++              id: m.id,
++              name: m.name,
++              amount: getMemberRateForMonth(m, selectedMonth) * getConductorMonthPlan(m).shows,
++              paid: getMemberStats(m).isSalaryPaid
++            }))
++          ].filter((x) => !x.paid && x.amount > 0);
++          const fixedOut = configuredFixedExpenses
++            .filter((fx) => fx.active && !isFixedExpensePaidInMonth(fx, selectedMonth))
++            .map((fx) => ({ id: fx.id, name: fx.name, amount: fx.amount }));
++          const variableOut = monthTransactions
++            .filter((t) => t.type === 'expense' && t.status === 'pending' && !isFixedExpenseTx(t, selectedMonth))
++            .map((t) => ({ id: t.id, name: t.description, amount: t.amount }));
++          const pendingOut = [
++            ...payrollOut.map((x) => ({ ...x, kind: 'Sueldo' })),
++            ...fixedOut.map((x) => ({ ...x, kind: 'Gasto fijo' })),
++            ...variableOut.map((x) => ({ ...x, kind: 'Gasto' })),
++            ...(pendingReimbursementsTotal > 0
++              ? [{ id: 'reimb', name: 'Reintegros al equipo', amount: pendingReimbursementsTotal, kind: 'Reintegro' }]
++              : [])
++          ].sort((x, y) => y.amount - x.amount);
++          const pendingOutTotal = pendingOut.reduce((acc, x) => acc + x.amount, 0);
++          const endOfMonth = actualRealCashBalance + pendingInTotal - pendingOutTotal;
++
++          const renderList = (
++            items: { id: string; name: string; amount: number; kind?: string }[],
++            tone: 'in' | 'out',
++            expanded: boolean,
++            toggle: () => void
++          ) => {
++            const shown = expanded ? items : items.slice(0, 4);
++            return (
+               <div className="space-y-1.5">
+-                <div className="flex items-center justify-between text-xs">
+-                  <span className={subText}>Pautado mensual</span>
+-                  <span className="tabular-nums font-bold text-bamba-blue dark:text-bamba-yellow">
+-                    {formatARS(totalInflow)}
+-                  </span>
+-                </div>
+-                <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+-                  <div
+-                    className="h-full rounded-full bg-bamba-blue transition-all duration-300"
+-                    style={{ width: `${Math.min(100, (totalInflow / comparisonMax) * 100)}%` }}
+-                  />
+-                </div>
++                {items.length === 0 ? (
++                  <div className={`text-xs ${subText} py-1`}>
++                    {tone === 'in' ? 'Todo cobrado 🎉' : 'Nada pendiente'}
++                  </div>
++                ) : (
++                  shown.map((x) => (
++                    <div key={x.id} className="flex items-baseline justify-between gap-2 text-xs">
++                      <span className="min-w-0 truncate text-slate-700 dark:text-slate-200">
++                        {x.name}
++                        {x.kind && <span className={`ml-1 ${subText}`}>· {x.kind}</span>}
++                      </span>
++                      <span className="tabular-nums font-semibold shrink-0 text-slate-900 dark:text-white">
++                        {formatARS(x.amount)}
++                      </span>
++                    </div>
++                  ))
++                )}
++                {items.length > 4 && (
++                  <button
++                    type="button"
++                    onClick={toggle}
++                    className="text-xs font-bold text-bamba-blue dark:text-bamba-yellow cursor-pointer hover:underline"
++                  >
++                    {expanded ? 'Ver menos' : `Ver los ${items.length}`}
++                  </button>
++                )}
+               </div>
+-              <div className="space-y-1.5">
+-                <div className="flex items-center justify-between text-xs">
+-                  <span className={subText}>Cobrado real en caja</span>
+-                  <span className="tabular-nums font-bold text-emerald-600 dark:text-emerald-400">
+-                    {formatARS(collectedSponsors)}
++            );
++          };
++
++          return (
++            <div className={`p-4 sm:p-6 rounded-3xl ${cardCls} flex flex-col gap-4`}>
++              <div className="flex items-start justify-between gap-3">
++                <div>
++                  <span className="text-xs font-bold uppercase tracking-[0.12em] text-bamba-blue dark:text-bamba-yellow">
++                    Caja del mes
+                   </span>
+-                </div>
+-                <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+-                  <div
+-                    className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+-                    style={{ width: `${Math.min(100, (collectedSponsors / comparisonMax) * 100)}%` }}
+-                  />
++                  <h3 className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white mt-0.5">
++                    Qué falta cobrar y pagar
++                  </h3>
+                 </div>
+               </div>
+-            </div>
+ 
+-            {/* Grupo Egresos */}
+-            <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+-              <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+-                Egresos (Equipo, Gastos & Reintegros)
+-              </div>
+-              <div className="space-y-1.5">
+-                <div className="flex items-center justify-between text-xs">
+-                  <span className={subText}>Presupuesto proyectado</span>
+-                  <span className="tabular-nums font-bold text-slate-700 dark:text-slate-200">
+-                    {formatARS(projectedTotalMonthlyCost)}
+-                  </span>
++              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
++                <div className="p-3.5 rounded-2xl bg-emerald-500/[0.06] space-y-2.5">
++                  <div className="flex items-center justify-between gap-2">
++                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-400">
++                      <ArrowDownLeft className="w-3.5 h-3.5" />
++                      Por cobrar
++                    </span>
++                    <span className="text-sm font-black tabular-nums text-slate-900 dark:text-white">
++                      {formatARS(pendingInTotal)}
++                    </span>
++                  </div>
++                  {renderList(
++                    pendingIn.map((x) => ({ id: x.sp.id, name: x.sp.name, amount: x.sp.amount })),
++                    'in',
++                    budgetExpandedCards.cashIn,
++                    () => toggleBudgetCard('cashIn')
++                  )}
+                 </div>
+-                <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+-                  <div
+-                    className="h-full rounded-full bg-slate-400 dark:bg-slate-500 transition-all duration-300"
+-                    style={{ width: `${Math.min(100, (projectedTotalMonthlyCost / comparisonMax) * 100)}%` }}
+-                  />
++                <div className="p-3.5 rounded-2xl bg-rose-500/[0.05] space-y-2.5">
++                  <div className="flex items-center justify-between gap-2">
++                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-600 dark:text-rose-400">
++                      <ArrowUpRight className="w-3.5 h-3.5" />
++                      Por pagar
++                    </span>
++                    <span className="text-sm font-black tabular-nums text-slate-900 dark:text-white">
++                      {formatARS(pendingOutTotal)}
++                    </span>
++                  </div>
++                  {renderList(pendingOut, 'out', budgetExpandedCards.cashOut, () => toggleBudgetCard('cashOut'))}
+                 </div>
+               </div>
+-              <div className="space-y-1.5">
+-                <div className="flex items-center justify-between text-xs">
+-                  <span className={subText}>Pagado real en caja</span>
+-                  <span className="tabular-nums font-bold text-rose-600 dark:text-rose-400">
+-                    {formatARS(actualPaidMonthlyOutflow)}
+-                  </span>
++
++              <div
++                className={`mt-auto flex items-center justify-between gap-3 px-4 py-3 rounded-2xl ${
++                  endOfMonth >= 0
++                    ? 'bg-slate-900 text-white dark:bg-slate-800'
++                    : 'bg-rose-600 text-white'
++                }`}
++              >
++                <div className="min-w-0">
++                  <div className="text-xs font-bold">Cierre si se cobra y se paga todo</div>
++                  <div className="text-[11px] text-white/70 tabular-nums">Hoy en caja {formatARS(actualRealCashBalance)} + por cobrar − por pagar</div>
+                 </div>
+-                <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+-                  <div
+-                    className="h-full rounded-full bg-rose-500 transition-all duration-300"
+-                    style={{ width: `${Math.min(100, (actualPaidMonthlyOutflow / comparisonMax) * 100)}%` }}
+-                  />
++                <div className="text-xl font-black tabular-nums shrink-0">
++                  {endOfMonth >= 0 ? `+${formatARS(endOfMonth)}` : formatARS(endOfMonth)}
+                 </div>
+               </div>
+-              <div className={`text-xs tabular-nums pt-1 ${subText}`}>
+-                Pagado real: Equipo {formatARS(paidPayrollMonthly)} • Gastos {formatARS(paidExpensesMonthly)} • Reintegros {formatARS(paidReimbursementsMonthly)}
+-              </div>
+             </div>
+-          </div>
+-        </div>
++          );
++        })()}
+       </div>
+ 
+       {/* =========================================================
+           BLOQUE 3: DESGLOSE DE COSTOS (3 COLUMNAS, COLAPSABLE EN MOBILE)
+          ========================================================= */}
+       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-5">
+-        {/* 1. Sueldos Fijos */}
+-        <div className={`p-4 sm:p-6 rounded-3xl ${cardCls} space-y-3`}>
++        {/* Sueldos fijos */}
++        <div className={`relative overflow-hidden p-4 sm:p-6 rounded-3xl ${cardCls} space-y-3`}>
++          <span aria-hidden className="absolute left-0 inset-y-0 w-1 bg-bamba-blue" />
+           <button
+             type="button"
+             onClick={() => toggleBudgetCard('fixed')}
+@@ -8472,17 +8584,14 @@ export function App() {
+             className="w-full text-left flex items-start justify-between gap-2 lg:pointer-events-none cursor-pointer lg:cursor-default"
+           >
+             <div>
+-              <div className="flex items-center gap-2">
+-                <span className="w-2 h-2 rounded-full bg-bamba-blue shrink-0" />
+-                <span className={`text-xs font-semibold uppercase tracking-wider ${subText}`}>
+-                  1. Sueldos Fijos
+-                </span>
+-              </div>
+-              <div className="text-xl sm:text-2xl font-bold tabular-nums mt-1">
++              <span className="text-xs font-bold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400">
++                Sueldos fijos
++              </span>
++              <div className="text-xl sm:text-2xl font-extrabold tabular-nums text-slate-900 dark:text-white mt-1">
+                 {formatARS(totalFixedStaffMonthly)}
+               </div>
+-              <div className={`text-xs font-semibold mt-0.5 ${subText}`}>
+-                {fixedMonthlyMembers.length} {fixedMonthlyMembers.length === 1 ? 'integrante' : 'integrantes'} • Proyectado mensual
++              <div className={`text-xs mt-0.5 ${subText}`}>
++                {fixedMonthlyMembers.length} {fixedMonthlyMembers.length === 1 ? 'persona' : 'personas'} · sueldo mensual
+               </div>
+             </div>
+             <ChevronDown
+@@ -8495,21 +8604,37 @@ export function App() {
+           <div
+             className={`${
+               budgetExpandedCards.fixed ? 'block' : 'hidden'
+-            } lg:block pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2 text-xs`}
++            } lg:block pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5 text-xs`}
+           >
+-            {fixedMonthlyMembers.map((m) => (
+-              <div key={m.id} className="flex items-start justify-between gap-2">
+-                <span className={`${subText} break-words leading-snug`}>{m.name}</span>
+-                <span className="tabular-nums font-semibold shrink-0">
+-                  {formatARS(getMemberRateForMonth(m, selectedMonth))}
+-                </span>
+-              </div>
+-            ))}
++            {fixedMonthlyMembers.map((m) => {
++              const paid = getMemberStats(m).isSalaryPaid;
++              return (
++                <div key={m.id} className="flex items-center justify-between gap-2">
++                  <div className="min-w-0">
++                    <div className="font-semibold text-slate-800 dark:text-slate-200 truncate">{m.name}</div>
++                    <div className={`text-xs ${subText} truncate`}>{ROLE_LABELS[m.role] || m.role}</div>
++                  </div>
++                  <div className="text-right shrink-0">
++                    <div className="tabular-nums font-semibold text-slate-900 dark:text-white">
++                      {formatARS(getMemberRateForMonth(m, selectedMonth))}
++                    </div>
++                    <span
++                      className={`text-[11px] font-bold ${
++                        paid ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'
++                      }`}
++                    >
++                      {paid ? 'Pagado' : 'Pendiente'}
++                    </span>
++                  </div>
++                </div>
++              );
++            })}
+           </div>
+         </div>
+ 
+-        {/* 2. Conductores */}
+-        <div className={`p-4 sm:p-6 rounded-3xl ${cardCls} space-y-3`}>
++        {/* Conductores */}
++        <div className={`relative overflow-hidden p-4 sm:p-6 rounded-3xl ${cardCls} space-y-3`}>
++          <span aria-hidden className="absolute left-0 inset-y-0 w-1 bg-bamba-yellow" />
+           <button
+             type="button"
+             onClick={() => toggleBudgetCard('conductors')}
+@@ -8517,17 +8642,16 @@ export function App() {
+             className="w-full text-left flex items-start justify-between gap-2 lg:pointer-events-none cursor-pointer lg:cursor-default"
+           >
+             <div>
+-              <div className="flex items-center gap-2">
+-                <span className="w-2 h-2 rounded-full bg-bamba-yellow shrink-0" />
+-                <span className={`text-xs font-semibold uppercase tracking-wider ${subText}`}>
+-                  2. Conductores ({plannedShowsPerMonth} martes)
+-                </span>
+-              </div>
+-              <div className="text-xl sm:text-2xl font-bold tabular-nums text-bamba-blue dark:text-bamba-yellow mt-1">
++              <span className="text-xs font-bold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400">
++                Conductores · {plannedShowsPerMonth} {plannedShowsPerMonth === 1 ? 'martes' : 'martes'}
++              </span>
++              <div className="text-xl sm:text-2xl font-extrabold tabular-nums text-slate-900 dark:text-white mt-1">
+                 {formatARS(projectedConductorsMonthly)}
+               </div>
+-              <div className={`text-xs font-semibold mt-0.5 tabular-nums ${subText}`}>
+-                {formatARS(costOneShowConductorsFullTable)} / martes • Mesa completa
++              <div className={`text-xs mt-0.5 tabular-nums ${subText}`}>
++                {projectedConductorsMonthly < fullTableConductorsMonthly
++                  ? `${formatARS(fullTableConductorsMonthly - projectedConductorsMonthly)} menos que con mesa completa, por viajes y ausencias`
++                  : `${formatARS(costOneShowConductorsFullTable)} por martes · mesa completa`}
+               </div>
+             </div>
+             <ChevronDown
+@@ -8544,18 +8668,31 @@ export function App() {
+           >
+             {perShowMembers.map((m) => {
+               const mRate = getMemberRateForMonth(m, selectedMonth);
++              const plan = getConductorMonthPlan(m);
+               return (
+                 <div key={m.id} className="flex items-start justify-between gap-2">
+                   <div className="min-w-0 leading-snug">
+-                    <div className="font-medium text-slate-800 dark:text-slate-200 break-words">
+-                      {m.name}
+-                    </div>
++                    <div className="font-semibold text-slate-800 dark:text-slate-200 truncate">{m.name}</div>
+                     <div className={`text-xs tabular-nums ${subText}`}>
+-                      {plannedShowsPerMonth} × {formatARS(mRate)}
++                      {plan.shows} × {formatARS(mRate)}
+                     </div>
++                    {plan.missed.length > 0 && (
++                      <div className="flex flex-wrap gap-1 mt-1">
++                        {plan.missed.map((x) => (
++                          <span
++                            key={x.date}
++                            title={x.reason}
++                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/12 text-amber-800 dark:text-amber-300 text-[11px] font-semibold"
++                          >
++                            <Plane className="w-3 h-3" />
++                            {x.date.slice(8, 10)}/{x.date.slice(5, 7)}
++                          </span>
++                        ))}
++                      </div>
++                    )}
+                   </div>
+-                  <span className="tabular-nums font-semibold shrink-0">
+-                    {formatARS(mRate * plannedShowsPerMonth)}
++                  <span className="tabular-nums font-semibold shrink-0 text-slate-900 dark:text-white">
++                    {formatARS(mRate * plan.shows)}
+                   </span>
+                 </div>
+               );
+@@ -8563,8 +8700,9 @@ export function App() {
+           </div>
+         </div>
+ 
+-        {/* 3. Gastos del Proyecto */}
+-        <div className={`p-4 sm:p-6 rounded-3xl ${cardCls} space-y-3`}>
++        {/* Gastos del proyecto */}
++        <div className={`relative overflow-hidden p-4 sm:p-6 rounded-3xl ${cardCls} space-y-3`}>
++          <span aria-hidden className="absolute left-0 inset-y-0 w-1 bg-rose-500" />
+           <button
+             type="button"
+             onClick={() => toggleBudgetCard('expenses')}
+@@ -8572,17 +8710,14 @@ export function App() {
+             className="w-full text-left flex items-start justify-between gap-2 lg:pointer-events-none cursor-pointer lg:cursor-default"
+           >
+             <div>
+-              <div className="flex items-center gap-2">
+-                <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
+-                <span className={`text-xs font-semibold uppercase tracking-wider ${subText}`}>
+-                  3. Gastos del Proyecto
+-                </span>
+-              </div>
+-              <div className="text-xl sm:text-2xl font-bold tabular-nums text-rose-600 dark:text-rose-400 mt-1">
++              <span className="text-xs font-bold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400">
++                Gastos del proyecto
++              </span>
++              <div className="text-xl sm:text-2xl font-extrabold tabular-nums text-slate-900 dark:text-white mt-1">
+                 {formatARS(totalProjectExpensesMonthly)}
+               </div>
+-              <div className={`text-xs font-semibold mt-0.5 tabular-nums ${subText}`}>
+-                {totalExpenseItemsCount} {totalExpenseItemsCount === 1 ? 'ítem' : 'ítems'} • Reales + fijos previstos
++              <div className={`text-xs mt-0.5 tabular-nums ${subText}`}>
++                {totalExpenseItemsCount} {totalExpenseItemsCount === 1 ? 'gasto' : 'gastos'} · reales y fijos previstos
+               </div>
+             </div>
+             <ChevronDown
+@@ -8595,47 +8730,42 @@ export function App() {
+           <div
+             className={`${
+               budgetExpandedCards.expenses ? 'block' : 'hidden'
+-            } lg:block pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2 text-xs`}
++            } lg:block pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5 text-xs`}
+           >
+-            <div className="flex justify-between gap-2">
+-              <span className={subText}>🛒 Gastos Variables / Canal:</span>
+-              <span className="tabular-nums font-semibold shrink-0">
+-                {formatARS(totalVariableStudioExpenses)}
+-              </span>
+-            </div>
+-            <div className="flex justify-between gap-2">
+-              <span className={subText}>📌 Gastos Fijos ({activeFixedExpensesCount}):</span>
+-              <span className="tabular-nums font-semibold shrink-0">
+-                {formatARS(totalConfiguredFixedExpenses)}
+-              </span>
+-            </div>
+-            <div className="flex justify-between gap-2">
+-              <span className={subText}>🧾 Reintegros Equipo:</span>
+-              <span className="tabular-nums font-semibold shrink-0">
+-                {formatARS(totalReimbursements)}
+-              </span>
+-            </div>
+-            {pendingReimbursementsTotal > 0 && (
+-              <div className="flex justify-between gap-2 text-amber-600 dark:text-amber-400 font-semibold pt-1 border-t border-slate-100 dark:border-slate-800/60">
+-                <span>⏳ Pendiente liquidar:</span>
+-                <span className="tabular-nums shrink-0">
+-                  {formatARS(pendingReimbursementsTotal)}
++            {[
++              { id: 'var', icon: ShoppingBag, label: 'Gastos del canal', amount: totalVariableStudioExpenses },
++              { id: 'fix', icon: Repeat, label: `Gastos fijos (${activeFixedExpensesCount})`, amount: totalConfiguredFixedExpenses },
++              { id: 'reimb', icon: Receipt, label: 'Reintegros al equipo', amount: totalReimbursements }
++            ].map((row) => (
++              <div key={row.id} className="flex items-center justify-between gap-2">
++                <span className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-200">
++                  <span className="w-6 h-6 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center">
++                    <row.icon className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
++                  </span>
++                  {row.label}
++                </span>
++                <span className="tabular-nums font-semibold shrink-0 text-slate-900 dark:text-white">
++                  {formatARS(row.amount)}
+                 </span>
+               </div>
++            ))}
++            {pendingReimbursementsTotal > 0 && (
++              <div className="flex justify-between gap-2 px-3 py-2 rounded-xl bg-amber-500/10 text-amber-800 dark:text-amber-300 font-semibold">
++                <span>Reintegros sin liquidar</span>
++                <span className="tabular-nums shrink-0">{formatARS(pendingReimbursementsTotal)}</span>
++              </div>
+             )}
+ 
+             {(monthVariableExpenseTxs.length > 0 || activeFixedExpensesCount > 0) && (
+-              <div className="pt-2.5 mt-1 border-t border-slate-200/80 dark:border-slate-800 space-y-2">
+-                <div className={`text-xs font-bold uppercase tracking-wider ${subText}`}>
++              <div className="pt-2.5 mt-1 border-t border-slate-100 dark:border-slate-800 space-y-2">
++                <div className="text-[11px] font-bold uppercase tracking-[0.1em] text-slate-400 dark:text-slate-500">
+                   Detalle
+                 </div>
+                 <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                   {monthVariableExpenseTxs.map((tx) => (
+                     <div key={tx.id} className="flex justify-between items-start gap-2 text-xs">
+-                      <span className={`${subText} break-words leading-snug`}>
+-                        🛒 {tx.description}
+-                      </span>
+-                      <span className="tabular-nums font-semibold text-rose-600 dark:text-rose-400 shrink-0">
++                      <span className="text-slate-700 dark:text-slate-200 break-words leading-snug">{tx.description}</span>
++                      <span className="tabular-nums font-semibold text-slate-900 dark:text-white shrink-0">
+                         {formatARS(tx.amount)}
+                       </span>
+                     </div>
+@@ -8646,13 +8776,19 @@ export function App() {
+                       const isPaid = isFixedExpensePaidInMonth(fx, selectedMonth);
+                       return (
+                         <div key={fx.id} className="flex justify-between items-start gap-2 text-xs">
+-                          <span className={`${subText} break-words leading-snug`}>
+-                            📌 {fx.name}{' '}
+-                            <span className={isPaid ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-amber-600 dark:text-amber-400 font-semibold'}>
+-                              {isPaid ? '(Pagado)' : '(Previsto)'}
++                          <span className="text-slate-700 dark:text-slate-200 break-words leading-snug">
++                            {fx.name}{' '}
++                            <span
++                              className={`ml-0.5 px-1.5 py-0.5 rounded-full text-[11px] font-bold ${
++                                isPaid
++                                  ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400'
++                                  : 'bg-amber-500/12 text-amber-700 dark:text-amber-400'
++                              }`}
++                            >
++                              {isPaid ? 'Pagado' : 'Previsto'}
+                             </span>
+                           </span>
+-                          <span className="tabular-nums font-semibold text-rose-600 dark:text-rose-400 shrink-0">
++                          <span className="tabular-nums font-semibold text-slate-900 dark:text-white shrink-0">
+                             {formatARS(fx.amount)}
+                           </span>
+                         </div>
+-- 
+2.43.0
+
