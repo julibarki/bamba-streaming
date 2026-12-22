@@ -1,0 +1,1321 @@
+From 5de59be74f4a3970c1a225ed725927f3ce4df1f1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 02:38:57 +0000
+Subject: [PATCH] =?UTF-8?q?v218:=20Viajes=20y=20ausencias=20con=20la=20est?=
+ =?UTF-8?q?=C3=A9tica=20nueva=20y=20tablero=20de=20edici=C3=B3n=20de=20cli?=
+ =?UTF-8?q?ps=20para=20el=20editor?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0185UQBnsRmVc1PK5YDazNES
+---
+ public/sw.js                        |   2 +-
+ scripts/seed-preview.mjs            |  10 +
+ src/App.tsx                         |   2 +-
+ src/components/AbsencesManager.tsx  | 392 ++++++++++++++--------------
+ src/components/ClipsBoard.tsx       | 338 ++++++++++++++++++++++++
+ src/components/views/SocialView.tsx |  46 +++-
+ 6 files changed, 582 insertions(+), 208 deletions(-)
+ create mode 100644 src/components/ClipsBoard.tsx
+
+diff --git a/public/sw.js b/public/sw.js
+index 1fc2b9c..4fd9d6d 100644
+--- a/public/sw.js
++++ b/public/sw.js
+@@ -1,5 +1,5 @@
+ // Bamba Streaming - Official Service Worker for Web Push & PWA Notifications
+-const CACHE_NAME = 'bamba-sw-v217';
++const CACHE_NAME = 'bamba-sw-v218';
+ 
+ // Esperamos confirmación explícita del usuario (SKIP_WAITING) antes de activar
+ // una nueva versión cuando ya hay un SW activo controlando la app.
+diff --git a/scripts/seed-preview.mjs b/scripts/seed-preview.mjs
+index 08738b0..3ddc2cd 100644
+--- a/scripts/seed-preview.mjs
++++ b/scripts/seed-preview.mjs
+@@ -125,6 +125,16 @@ await env.withSecurityRulesDisabled(async (ctx) => {
+       ...e
+     });
+   }
++  // Viajes y ausencias de conductores
++  const absences = [
++    { id: 'abs-1', memberId: 'm-tami', memberName: 'Tami Cohen', startDate: ymd(addDays(3)), endDate: ymd(addDays(17)), reason: 'Viaje a Israel', notes: 'Puede salir por Zoom el martes del medio' },
++    { id: 'abs-2', memberId: 'm-dani', memberName: 'Dani Conductor', startDate: ymd(addDays(-4)), endDate: ymd(addDays(2)), reason: 'Vacaciones' },
++    { id: 'abs-3', memberId: 'm-ari', memberName: 'Ari Levy', startDate: ymd(addDays(25)), endDate: ymd(addDays(32)), reason: 'Trabajo' },
++    { id: 'abs-4', memberId: 'm-dani', memberName: 'Dani Conductor', startDate: ymd(addDays(-40)), endDate: ymd(addDays(-33)), reason: 'Enfermedad' }
++  ];
++  for (const a of absences) {
++    await setDoc(doc(db, 'conductor_absences', a.id), { ...a, createdBy: 'seed', createdAt: now });
++  }
+   await setDoc(doc(db, 'sponsors', 'sp-1'), { id: 'sp-1', name: 'Café Shalom', type: 'fixed', amount: 350000, status: 'active', pntMentionsPerShow: 2, createdAt: now });
+   await setDoc(doc(db, 'sponsors', 'sp-3'), { id: 'sp-3', name: 'Tech Israel Hub', type: 'fixed', amount: 607500, currency: 'USD', amountUsd: 500, fxRate: 1215, fxRateDate: ymd(addDays(0)), status: 'active', pntMentionsPerShow: 2, createdAt: now });
+   await setDoc(doc(db, 'sponsors', 'sp-2'), { id: 'sp-2', name: 'Librería Kadima', type: 'one_time', amount: 120000, status: 'pending', pntMentionsPerShow: 1, createdAt: now });
+diff --git a/src/App.tsx b/src/App.tsx
+index e3d35c9..e6b1a17 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -740,7 +740,7 @@ export function App() {
+   const [clipSaveError, setClipSaveError] = useState<string | null>(null);
+   const [editingClip, setEditingClip] = useState<Partial<SocialClip> | null>(null);
+   const [expandedClipIds, setExpandedClipIds] = useState<Record<string, boolean>>({});
+-  const [clipsViewMode, setClipsViewMode] = useState<'list' | 'cards'>(() =>
++  const [clipsViewMode, setClipsViewMode] = useState<'board' | 'list' | 'cards'>(() =>
+     typeof window !== 'undefined' && window.innerWidth < 768 ? 'cards' : 'list'
+   );
+   const [clipModalTab, setClipModalTab] = useState<'essential' | 'social_editor'>('essential');
+diff --git a/src/components/AbsencesManager.tsx b/src/components/AbsencesManager.tsx
+index f46a2a3..ec1f17c 100644
+--- a/src/components/AbsencesManager.tsx
++++ b/src/components/AbsencesManager.tsx
+@@ -853,164 +853,157 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+ 
+   return (
+     <div className="space-y-4">
+-      {/* HEADER BAR (Compact, clean, role-aware) */}
+-      <div
+-        className={`p-4 sm:p-5 rounded-3xl ${cardCls} flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs`}
+-      >
+-        <div className="flex items-center gap-3">
+-          <div className="w-10 h-10 rounded-2xl bg-amber-500/12 text-amber-600 dark:text-amber-400 border border-amber-500/25 flex items-center justify-center shrink-0 shadow-xs">
+-            <Plane className="w-5 h-5 text-bamba-yellow" />
+-          </div>
+-          <div>
+-            <h3 className="font-bold text-base sm:text-lg text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
+-              <span>
+-                {isSuperAdminOrProduction
+-                  ? 'Vacaciones & Ausencias del Equipo'
+-                  : 'Mis Viajes & Ausencias'}
+-              </span>
+-              <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300 text-xs font-mono font-bold">
+-                {visibleAbsences.filter((a) => a.endDate >= todayStr).length} activas
+-              </span>
+-            </h3>
+-            <p className={`text-xs ${subText} mt-0.5`}>
+-              {isSuperAdminOrProduction
+-                ? `Escaneá rápido quién sale al aire cada ${broadcastSingular} (${broadcastTime}hs) y detectá fechas con baja cobertura. Solo visible para Producción y Super Admin.`
+-                : 'Registrá tus viajes con anticipación para que Producción no te asigne en esas fechas. Solo vos, Producción y Super Admin pueden ver tus ausencias.'}
+-            </p>
+-          </div>
+-        </div>
++      {/* ENCABEZADO */}
++      {(() => {
++        const awayNow = visibleAbsences.filter((a) => todayStr >= a.startDate && todayStr <= a.endDate);
++        const upcoming = visibleAbsences
++          .filter((a) => a.startDate > todayStr)
++          .sort((a, b) => a.startDate.localeCompare(b.startDate));
++        const nameOf = (a: ConductorAbsence) => a.memberName || team.find((m) => m.id === a.memberId)?.name || 'Integrante';
++        const fmt = (d: string) => d.slice(5).split('-').reverse().join('/');
++        return (
++          <div className="relative overflow-hidden rounded-[2rem] p-5 sm:p-7 text-white shadow-2xl shadow-bamba-blue/25 bg-[radial-gradient(120%_90%_at_100%_0%,#2D5096_0%,#16295A_40%,#0A0F1D_80%)] animate-rise">
++            <Plane className="absolute -right-6 -top-6 w-40 h-40 text-white/[0.04] rotate-12" />
++            <div className="relative flex flex-col lg:flex-row lg:items-end justify-between gap-6">
++              <div className="min-w-0">
++                <div className="text-xs font-bold uppercase tracking-[0.12em] text-white/50">
++                  {isSuperAdminOrProduction ? 'Viajes y ausencias del equipo' : 'Mis viajes y ausencias'}
++                </div>
++                <div className="flex items-end gap-3 mt-1">
++                  <span className="text-5xl sm:text-6xl font-black tabular-nums tracking-tight">{awayNow.length}</span>
++                  <span className="text-sm text-white/60 pb-2">
++                    {awayNow.length === 1 ? 'persona de viaje hoy' : 'personas de viaje hoy'}
++                  </span>
++                </div>
++                <div className="flex flex-wrap gap-2 mt-3">
++                  {awayNow.length === 0 && <span className="text-sm text-white/60">Hoy está todo el equipo.</span>}
++                  {awayNow.map((a) => (
++                    <span key={a.id} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 ring-1 ring-white/10 text-xs">
++                      <span className="w-1.5 h-1.5 rounded-full bg-bamba-yellow" />
++                      <span className="font-bold">{nameOf(a)}</span>
++                      <span className="text-white/60">· {a.reason} · vuelve {fmt(a.endDate)}</span>
++                    </span>
++                  ))}
++                </div>
++                <p className="text-sm text-white/50 mt-3 max-w-xl">
++                  {isSuperAdminOrProduction
++                    ? `Mirá quién está cada ${broadcastSingular} (${broadcastTime} hs) y qué fechas quedan cortas de conductores.`
++                    : 'Cargá tus viajes con tiempo para que Producción no te asigne esos días. Solo vos y Producción los ven.'}
++                </p>
++              </div>
+ 
+-        {!isSuperAdminOrProduction && (
+-          <button
+-            type="button"
+-            onClick={() => openNewAbsenceModal()}
+-            className="px-4 py-2.5 rounded-2xl bg-bamba-blue hover:bg-bamba-blue-deep text-white text-xs font-bold transition flex items-center justify-center gap-2 shadow-xs cursor-pointer active:scale-95 shrink-0"
+-          >
+-            <Plus className="w-4 h-4 text-bamba-yellow" />
+-            <span>Cargar ausencia</span>
+-          </button>
+-        )}
+-      </div>
++              <div className="lg:w-[360px] shrink-0 space-y-3">
++                {isSuperAdminOrProduction && (
++                  <div className="grid grid-cols-2 gap-2">
++                    <div className="rounded-2xl bg-white/[0.06] ring-1 ring-white/10 p-3">
++                      <div className="text-[11px] font-bold uppercase tracking-[0.1em] text-white/50">Ausentes en {getShortMonthLabel(activeMonth)}</div>
++                      <div className="text-2xl font-black tabular-nums mt-0.5">
++                        {adminKpis.uniquePeopleAwayInMonth}
++                        <span className="text-sm font-semibold text-white/50"> de {planningMembers.length}</span>
++                      </div>
++                    </div>
++                    <button
++                      type="button"
++                      onClick={handleClickTightTuesdaysKpi}
++                      className={`text-left rounded-2xl p-3 ring-1 transition cursor-pointer ${
++                        adminKpis.tightTuesdays > 0 ? 'bg-rose-500/20 ring-rose-400/40 hover:bg-rose-500/30' : 'bg-emerald-500/15 ring-emerald-400/30'
++                      }`}
++                    >
++                      <div className="text-[11px] font-bold uppercase tracking-[0.1em] text-white/60">
++                        {broadcastTitleWord} con alerta
++                      </div>
++                      <div className="text-2xl font-black tabular-nums mt-0.5">
++                        {adminKpis.tightTuesdays}
++                        <span className="text-sm font-semibold text-white/60">
++                          {adminKpis.tightTuesdays === 0 ? ' todo cubierto' : ' ver →'}
++                        </span>
++                      </div>
++                    </button>
++                  </div>
++                )}
++                {!isSuperAdminOrProduction && upcoming[0] && (
++                  <div className="rounded-2xl bg-white/[0.06] ring-1 ring-white/10 p-3">
++                    <div className="text-[11px] font-bold uppercase tracking-[0.1em] text-white/50">Tu próximo viaje</div>
++                    <div className="text-sm font-bold mt-0.5">
++                      {upcoming[0].reason} · {fmt(upcoming[0].startDate)} al {fmt(upcoming[0].endDate)}
++                    </div>
++                  </div>
++                )}
++                <div className="flex flex-col-reverse sm:flex-row gap-2">
++                  {isSuperAdminOrProduction && (
++                    <label className="flex-1 min-w-0 rounded-full bg-white/10 ring-1 ring-white/10 px-3.5 py-2 flex items-center gap-2 text-xs">
++                      <span className="text-white/60 shrink-0">¿Quién está el</span>
++                      <input
++                        type="date"
++                        value={inspectedDate || ''}
++                        onChange={(e) => {
++                          const val = e.target.value;
++                          setInspectedDate(val || null);
++                          if (val && val.length >= 7) setActiveMonth(val.slice(0, 7));
++                        }}
++                        className="min-w-0 flex-1 bg-transparent text-white font-bold tabular-nums focus:outline-none [color-scheme:dark]"
++                      />
++                    </label>
++                  )}
++                  <button
++                    type="button"
++                    onClick={() => openNewAbsenceModal()}
++                    className="px-4 py-2.5 rounded-full bg-bamba-yellow hover:brightness-105 text-slate-950 text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 shrink-0"
++                  >
++                    <Plus className="w-4 h-4" />
++                    Cargar ausencia
++                  </button>
++                </div>
++              </div>
++            </div>
++          </div>
++        );
++      })()}
+ 
+       {/* =================================================================
+           ADMIN / PRODUCCIÓN: PLANIFICADOR VISUAL DE VACACIONES
+          ================================================================= */}
+       {isSuperAdminOrProduction && (
+         <>
+-          {/* Compact Single-Row KPI Strip */}
+-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+-            <div className={`p-3 rounded-2xl ${cardCls} shadow-2xs`}>
+-              <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+-                De viaje hoy
+-              </div>
+-              <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 flex items-baseline gap-1.5">
+-                <span>{adminKpis.awayTodayCount}</span>
+-                <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+-                  {adminKpis.awayTodayCount === 1 ? 'persona' : 'personas'}
+-                </span>
+-              </div>
+-            </div>
+-
+-            <div className={`p-3 rounded-2xl ${cardCls} shadow-2xs`}>
+-              <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+-                Ausentes en {getShortMonthLabel(activeMonth)}
+-              </div>
+-              <div className="text-lg font-black text-amber-600 dark:text-amber-400 mt-0.5 flex items-baseline gap-1.5">
+-                <span>{adminKpis.uniquePeopleAwayInMonth}</span>
+-                <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+-                  de {planningMembers.length}
+-                </span>
+-              </div>
+-            </div>
+-
+-            {/* Interactive Clickable KPI: Martes Ajustados */}
+-            <button
+-              type="button"
+-              onClick={handleClickTightTuesdaysKpi}
+-              title="Click para ver los martes críticos / con ausencias"
+-              className={`p-3 rounded-2xl text-left transition cursor-pointer shadow-2xs border ${
+-                adminKpis.tightTuesdays > 0
+-                  ? 'bg-rose-50/70 dark:bg-rose-950/25 border-rose-300/80 dark:border-rose-500/40 hover:border-rose-500'
+-                  : `${cardCls} hover:border-bamba-blue`
+-              }`}
+-            >
+-              <div className="flex items-center justify-between gap-1">
+-                <span className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+-                  {broadcastTitleWord} ajustad{isOnlyTuesdays ? 'os' : 'as'}
+-                </span>
+-                <span className="text-xs font-bold text-bamba-blue dark:text-bamba-yellow">
+-                  Ver →
+-                </span>
+-              </div>
+-              <div
+-                className={`text-lg font-black mt-0.5 flex items-baseline gap-1.5 ${
+-                  adminKpis.tightTuesdays > 0
+-                    ? 'text-rose-600 dark:text-rose-400'
+-                    : 'text-emerald-600 dark:text-emerald-400'
+-                }`}
+-              >
+-                <span>{adminKpis.tightTuesdays}</span>
+-                <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+-                  {adminKpis.tightTuesdays === 0 ? 'todo cubierto' : 'con alerta'}
+-                </span>
+-              </div>
+-            </button>
+-
+-            <div className={`p-3 rounded-2xl ${cardCls} shadow-2xs flex flex-col justify-between`}>
+-              <label className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+-                ¿Quién está el día...?
+-              </label>
+-              <input
+-                type="date"
+-                value={inspectedDate || ''}
+-                onChange={(e) => {
+-                  const val = e.target.value;
+-                  setInspectedDate(val || null);
+-                  if (val && val.length >= 7) {
+-                    setActiveMonth(val.slice(0, 7));
+-                  }
+-                }}
+-                className="mt-1 w-full px-2 py-1 rounded-lg text-xs font-mono font-bold bg-slate-100 dark:bg-slate-800 border border-slate-300/80 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:border-bamba-blue"
+-              />
+-            </div>
+-          </div>
+ 
+           {/* STICKY CONTROLS BAR: Tabs + Scope/Month + Always-Visible Primary CTA */}
+-          <div className="sticky top-14 sm:top-16 z-30 p-3 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 shadow-sm space-y-2.5">
++          <div className="sticky top-14 sm:top-16 z-30 p-3 rounded-3xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-xl ring-1 ring-slate-200/80 dark:ring-slate-800 shadow-lg shadow-slate-900/5 space-y-2.5">
+             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+               {/* Left: View Switcher Tabs */}
+               <div className="flex items-center gap-2 flex-wrap">
+-                <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700">
++                <div className="inline-flex items-center p-1 rounded-full bg-slate-100 dark:bg-slate-800 overflow-x-auto scrollbar-none max-w-full">
+                   <button
+                     type="button"
+                     onClick={() => setViewMode('tuesdays')}
+-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
++                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
+                       viewMode === 'tuesdays'
+-                        ? 'bg-bamba-blue text-white shadow-xs'
++                        ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                         : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                     }`}
+                   >
+                     <Radio className="w-3.5 h-3.5" />
+-                    <span>Resumen de {broadcastTitleWord}</span>
++                    <span className="sm:hidden">{broadcastTitleWord}</span>
++                    <span className="hidden sm:inline">Resumen de {broadcastTitleWord}</span>
+                   </button>
+                   <button
+                     type="button"
+                     onClick={() => setViewMode('timeline')}
+-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
++                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
+                       viewMode === 'timeline'
+-                        ? 'bg-bamba-blue text-white shadow-xs'
++                        ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                         : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                     }`}
+                   >
+                     <CalendarRange className="w-3.5 h-3.5" />
+-                    <span>Mapa del Mes</span>
++                    <span className="sm:hidden">Mapa</span>
++                    <span className="hidden sm:inline">Mapa del Mes</span>
+                   </button>
+                   <button
+                     type="button"
+                     onClick={() => setViewMode('list')}
+-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
++                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
+                       viewMode === 'list'
+-                        ? 'bg-bamba-blue text-white shadow-xs'
++                        ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                         : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                     }`}
+                   >
+@@ -1024,13 +1017,13 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+               <div className="flex items-center justify-between lg:justify-end gap-2 flex-wrap">
+                 {viewMode === 'tuesdays' && (
+                   <div className="flex items-center gap-1.5 flex-wrap">
+-                    <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700">
++                    <div className="inline-flex items-center p-1 rounded-full bg-slate-100 dark:bg-slate-800">
+                       <button
+                         type="button"
+                         onClick={() => setTuesdaysScope('next_3_months')}
+-                        className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition ${
++                        className={`px-3 py-1 rounded-full text-xs font-bold cursor-pointer transition ${
+                           tuesdaysScope === 'next_3_months'
+-                            ? 'bg-amber-500 text-slate-950 shadow-2xs'
++                            ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                             : 'text-slate-600 dark:text-slate-300'
+                         }`}
+                       >
+@@ -1039,9 +1032,9 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                       <button
+                         type="button"
+                         onClick={() => setTuesdaysScope('single_month')}
+-                        className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition ${
++                        className={`px-3 py-1 rounded-full text-xs font-bold cursor-pointer transition ${
+                           tuesdaysScope === 'single_month'
+-                            ? 'bg-amber-500 text-slate-950 shadow-2xs'
++                            ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                             : 'text-slate-600 dark:text-slate-300'
+                         }`}
+                       >
+@@ -1055,7 +1048,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                           aria-label="Mes anterior"
+                           type="button"
+                           onClick={() => setActiveMonth((m) => shiftMonthKey(m, -1))}
+-                          className={`p-1.5 rounded-xl ${mutedBox} hover:border-slate-400 text-slate-700 dark:text-slate-200 cursor-pointer transition`}
++                          className="w-8 h-8 rounded-full flex items-center justify-center bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer transition"
+                           title="Mes anterior"
+                         >
+                           <ChevronLeft className="w-3.5 h-3.5" />
+@@ -1067,7 +1060,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                           aria-label="Mes siguiente"
+                           type="button"
+                           onClick={() => setActiveMonth((m) => shiftMonthKey(m, 1))}
+-                          className={`p-1.5 rounded-xl ${mutedBox} hover:border-slate-400 text-slate-700 dark:text-slate-200 cursor-pointer transition`}
++                          className="w-8 h-8 rounded-full flex items-center justify-center bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer transition"
+                           title="Mes siguiente"
+                         >
+                           <ChevronRight className="w-3.5 h-3.5" />
+@@ -1083,7 +1076,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                       aria-label="Mes anterior"
+                       type="button"
+                       onClick={() => setActiveMonth((m) => shiftMonthKey(m, -1))}
+-                      className={`p-1.5 rounded-xl ${mutedBox} hover:border-slate-400 text-slate-700 dark:text-slate-200 cursor-pointer transition`}
++                      className="w-8 h-8 rounded-full flex items-center justify-center bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer transition"
+                       title="Mes anterior"
+                     >
+                       <ChevronLeft className="w-4 h-4" />
+@@ -1095,7 +1088,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                       aria-label="Mes siguiente"
+                       type="button"
+                       onClick={() => setActiveMonth((m) => shiftMonthKey(m, 1))}
+-                      className={`p-1.5 rounded-xl ${mutedBox} hover:border-slate-400 text-slate-700 dark:text-slate-200 cursor-pointer transition`}
++                      className="w-8 h-8 rounded-full flex items-center justify-center bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer transition"
+                       title="Mes siguiente"
+                     >
+                       <ChevronRight className="w-4 h-4" />
+@@ -1107,7 +1100,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                           key={qm.key}
+                           type="button"
+                           onClick={() => setActiveMonth(qm.key)}
+-                          className={`px-2 py-1 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1 ${
++                          className={`px-2.5 py-1 rounded-full text-xs font-bold transition cursor-pointer flex items-center gap-1 ${
+                             activeMonth === qm.key
+                               ? 'bg-amber-500/20 text-amber-900 dark:text-amber-300 border border-amber-500/40'
+                               : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+@@ -1115,7 +1108,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                         >
+                           <span>{qm.label}</span>
+                           {qm.count > 0 && (
+-                            <span className="px-1 rounded bg-amber-500/25 text-xs font-mono">
++                            <span className="px-1 rounded bg-amber-500/25 text-xs tabular-nums">
+                               {qm.count}
+                             </span>
+                           )}
+@@ -1125,15 +1118,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                   </div>
+                 )}
+ 
+-                {/* Always-visible Primary CTA */}
+-                <button
+-                  type="button"
+-                  onClick={() => openNewAbsenceModal()}
+-                  className="px-3.5 py-2 rounded-xl bg-bamba-blue hover:bg-bamba-blue-deep text-white text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95 shrink-0"
+-                >
+-                  <Plus className="w-3.5 h-3.5 text-bamba-yellow" />
+-                  <span>Cargar ausencia</span>
+-                </button>
++
+               </div>
+             </div>
+ 
+@@ -1154,7 +1139,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                     key={rf.id}
+                     type="button"
+                     onClick={() => setRoleFilter(rf.id)}
+-                    className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition ${
++                    className={`px-3 py-1 rounded-full text-xs font-bold cursor-pointer transition ${
+                       roleFilter === rf.id
+                         ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                         : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+@@ -1193,7 +1178,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                       <button
+                         type="button"
+                         onClick={handleToggleAllMonths}
+-                        className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer transition"
++                        className="px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer transition"
+                       >
+                         {areAllMonthsExpanded ? 'Colapsar todos' : 'Expandir todos'}
+                       </button>
+@@ -1201,7 +1186,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                     <button
+                       type="button"
+                       onClick={copyWhatsAppMonthSummary}
+-                      className={`bamba-tab-pill min-w-[162px] justify-center px-3 py-1 rounded-lg border text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
++                      className={`bamba-tab-pill min-w-[162px] justify-center px-3 py-1 rounded-full border text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                         copiedSummaryType === 'month'
+                           ? 'bamba-feedback-pop bg-emerald-600 text-white border-emerald-600'
+                           : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-800 dark:text-emerald-300 border-emerald-500/35'
+@@ -1226,7 +1211,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                   <button
+                     type="button"
+                     onClick={() => setShowPastInList((v) => !v)}
+-                    className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer hover:bg-slate-200 dark:hover:bg-slate-700 transition"
++                    className="px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer hover:bg-slate-200 dark:hover:bg-slate-700 transition"
+                   >
+                     {showPastInList ? (
+                       <>
+@@ -1391,7 +1376,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+               <div ref={tuesdaysSectionRef} className="space-y-3.5 scroll-mt-32">
+                 {/* Interactive Executive Alert Strip */}
+                 {alertSlots.length > 0 ? (
+-                  <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/35 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
++                  <div className="p-4 rounded-3xl bg-rose-500/[0.08] ring-1 ring-rose-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                     <div className="flex items-start gap-2.5">
+                       <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                       <div className="text-xs space-y-1.5">
+@@ -1410,7 +1395,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                               key={s.date}
+                               type="button"
+                               onClick={() => scrollToTuesdayRow(s.date)}
+-                              className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/60 border border-rose-500/40 text-xs font-bold text-rose-700 dark:text-rose-300 cursor-pointer transition shadow-2xs active:scale-95"
++                              className="px-2.5 py-1 rounded-full bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/60 border border-rose-500/40 text-xs font-bold text-rose-700 dark:text-rose-300 cursor-pointer transition shadow-2xs active:scale-95"
+                             >
+                               {formatEpisodeDate(s.date)}: solo{' '}
+                               {s.totalConductors > 0
+@@ -1436,7 +1421,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+ 
+                 {/* Collapsible Monthly Accordions */}
+                 {groupedTuesdayMonths.length === 0 ? (
+-                  <div className={`p-8 rounded-2xl ${cardCls} text-center space-y-1.5`}>
++                  <div className={`p-8 rounded-3xl ${cardCls} text-center space-y-1.5`}>
+                     <CheckCircle2 className="w-7 h-7 text-emerald-500 mx-auto" />
+                     <div className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                       Sin martes con ausencias en este período
+@@ -1459,7 +1444,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                         <div
+                           key={group.monthKey}
+                           style={staggerStyle}
+-                          className={`${groupIdx < 8 ? 'bamba-stagger-item' : ''} rounded-2xl ${cardCls} overflow-hidden shadow-xs`}
++                          className={`${groupIdx < 8 ? 'bamba-stagger-item' : ''} rounded-3xl ${cardCls} overflow-hidden shadow-xs`}
+                         >
+                           {/* Clickable Month Accordion Header with Health Summary */}
+                           <button
+@@ -1500,7 +1485,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                             <div className="flex items-center gap-1.5 flex-wrap">
+                               {group.criticalCount > 0 && (
+                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/35 text-xs font-bold">
+-                                  <span>⚠️</span>
++                                  <AlertTriangle className="w-3 h-3" />
+                                   <span>
+                                     {group.criticalCount}{' '}
+                                     {group.criticalCount === 1 ? 'crítico' : 'críticos'}
+@@ -1514,7 +1499,8 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                               )}
+                               {group.withAbsencesCount === 0 && (
+                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30 text-xs font-bold">
+-                                  <span>✅ Equipo completo</span>
++                                  <CheckCircle2 className="w-3 h-3" />
++                                  <span>Equipo completo</span>
+                                 </span>
+                               )}
+                             </div>
+@@ -1564,9 +1550,9 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                                       isHighlighted
+                                         ? 'ring-2 ring-inset ring-rose-500 bg-rose-500/12 animate-pulse'
+                                         : isCritical
+-                                        ? 'bg-rose-500/[0.04]'
++                                        ? 'bg-rose-500/[0.04] shadow-[inset_4px_0_0_#f43f5e]'
+                                         : isTight
+-                                        ? 'bg-amber-500/[0.04]'
++                                        ? 'bg-amber-500/[0.04] shadow-[inset_4px_0_0_#f59e0b]'
+                                         : ''
+                                     } ${isPast ? 'opacity-65' : ''}`}
+                                   >
+@@ -1577,7 +1563,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                                           {formatEpisodeDate(slot.date)}
+                                         </span>
+                                         {!slot.isTuesday && (
+-                                          <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-xs font-bold">
++                                          <span className="px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-xs font-bold">
+                                             EVENTO EXTRA
+                                           </span>
+                                         )}
+@@ -1593,22 +1579,20 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                                         {slot.criticalStaffAlerts.map((alertLabel) => (
+                                           <span
+                                             key={alertLabel}
+-                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-900 dark:text-amber-300 border border-amber-500/40 text-xs font-bold"
++                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-900 dark:text-amber-300 border border-amber-500/40 text-xs font-bold"
+                                           >
+-                                            <span>⚠️</span>
++                                            <AlertTriangle className="w-3 h-3" />
+                                             <span>{alertLabel}</span>
+                                           </span>
+                                         ))}
+                                         <span
+-                                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-extrabold border ${badgeCls}`}
++                                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold border ${badgeCls}`}
+                                         >
+-                                          <span>
+-                                            {isCritical ? '🚨' : isTight ? '⚠️' : isFull ? '✅' : '🎙️'}
+-                                          </span>
++                                          <span className={`w-1.5 h-1.5 rounded-full ${isCritical ? 'bg-rose-500' : isTight ? 'bg-amber-500' : isFull ? 'bg-emerald-500' : 'bg-sky-500'}`} />
+                                           <span>{headlineText}</span>
+                                         </span>
+                                         {roleFilter === 'all' && condTotal > 0 && (
+-                                          <span className="text-xs font-mono font-semibold text-slate-600 dark:text-slate-300">
++                                          <span className="text-xs tabular-nums font-semibold text-slate-600 dark:text-slate-300">
+                                             ({totalAvail}/{totalAll})
+                                           </span>
+                                         )}
+@@ -1620,7 +1604,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                                       <div className="space-y-2">
+                                         <div className="flex items-center justify-between gap-2 text-xs">
+                                           <span className="text-emerald-800 dark:text-emerald-300 font-semibold">
+-                                            ✅ Equipo completo
++                                            Equipo completo
+                                             {roleFilter === 'all'
+                                               ? ` (${condAvail} conductores · ${staffAvail} staff)`
+                                               : ` (${totalAvail} presentes)`}
+@@ -1633,7 +1617,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                                                 [slot.date]: !prev[slot.date]
+                                               }))
+                                             }
+-                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition"
++                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition"
+                                           >
+                                             <span>{isFullExpanded ? 'Ocultar nombres' : 'Ver nombres'}</span>
+                                             {isFullExpanded ? (
+@@ -1655,7 +1639,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                                                   {slot.availableConductors.map((m) => (
+                                                     <span
+                                                       key={m.id}
+-                                                      className="px-2 py-0.5 rounded-md bg-emerald-500/12 border border-emerald-500/30 text-slate-900 dark:text-white font-semibold"
++                                                      className="px-2 py-0.5 rounded-full bg-emerald-500/12 border border-emerald-500/30 text-slate-900 dark:text-white font-semibold"
+                                                     >
+                                                       {m.name.split(' ')[0]}
+                                                     </span>
+@@ -1672,7 +1656,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                                                   {slot.availableStaff.map((m) => (
+                                                     <span
+                                                       key={m.id}
+-                                                      className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold"
++                                                      className="px-2 py-0.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold"
+                                                     >
+                                                       {m.name.split(' ')[0]}{' '}
+                                                       <span className="text-xs text-slate-500 dark:text-slate-400 font-normal">
+@@ -1689,17 +1673,17 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                                     ) : (
+                                       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-1">
+                                         {/* Presentes: Conductores on top, Staff separated below */}
+-                                        <div className="p-2.5 rounded-xl bg-emerald-500/[0.06] border border-emerald-500/20 space-y-2">
++                                        <div className="p-3 rounded-2xl bg-emerald-500/[0.06] space-y-2">
+                                           {slot.availableConductors.length > 0 && (
+                                             <div className="flex items-start gap-2 text-xs">
+                                               <span className="font-bold text-emerald-800 dark:text-emerald-300 shrink-0 mt-0.5">
+-                                                🎙️ Conductores ({slot.availableConductors.length}):
++                                                Conductores ({slot.availableConductors.length}):
+                                               </span>
+                                               <div className="flex flex-wrap gap-1">
+                                                 {slot.availableConductors.map((m) => (
+                                                   <span
+                                                     key={m.id}
+-                                                    className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-emerald-500/35 text-slate-900 dark:text-white font-bold"
++                                                    className="px-2 py-0.5 rounded-full bg-white dark:bg-slate-900 border border-emerald-500/35 text-slate-900 dark:text-white font-bold"
+                                                   >
+                                                     {m.name.split(' ')[0]}
+                                                   </span>
+@@ -1717,13 +1701,13 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                                               }`}
+                                             >
+                                               <span className="font-bold text-slate-600 dark:text-slate-300 shrink-0 mt-0.5">
+-                                                🛠️ Staff ({slot.availableStaff.length}):
++                                                Staff ({slot.availableStaff.length}):
+                                               </span>
+                                               <div className="flex flex-wrap gap-1">
+                                                 {slot.availableStaff.map((m) => (
+                                                   <span
+                                                     key={m.id}
+-                                                    className="px-2 py-0.5 rounded-md bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold"
++                                                    className="px-2 py-0.5 rounded-full bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold"
+                                                   >
+                                                     {m.name.split(' ')[0]}{' '}
+                                                     <span className="text-xs text-slate-500 dark:text-slate-400 font-normal">
+@@ -1743,9 +1727,9 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                                         </div>
+ 
+                                         {/* Ausentes */}
+-                                        <div className="p-2.5 rounded-xl bg-amber-500/[0.07] border border-amber-500/25 space-y-1.5">
++                                        <div className="p-3 rounded-2xl bg-amber-500/[0.08] space-y-1.5">
+                                           <div className="text-xs font-bold text-amber-900 dark:text-amber-300">
+-                                            ✈️ Faltan ({slot.absentEntries.length}):
++                                            Faltan ({slot.absentEntries.length}):
+                                           </div>
+                                           <div className="flex flex-wrap gap-1.5">
+                                             {slot.absentEntries.map(({ member, absence }) => (
+@@ -1754,7 +1738,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                                                 type="button"
+                                                 onClick={() => openEditAbsenceModal(absence)}
+                                                 title={`Click para editar ausencia de ${member.name}`}
+-                                                className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 hover:bg-amber-50 dark:hover:bg-amber-950/50 border border-amber-500/35 text-xs font-semibold text-slate-900 dark:text-slate-100 cursor-pointer transition text-left"
++                                                className="px-2.5 py-1 rounded-full bg-white dark:bg-slate-900 hover:bg-amber-50 dark:hover:bg-amber-950/50 border border-amber-500/35 text-xs font-semibold text-slate-900 dark:text-slate-100 cursor-pointer transition text-left"
+                                               >
+                                                 <span className="font-bold">
+                                                   {member.name.split(' ')[0]}
+@@ -1864,7 +1848,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                                   {d.dowInitial}
+                                 </div>
+                               )}
+-                              <div className="text-xs font-mono font-extrabold leading-tight mt-0.5">
++                              <div className="text-xs tabular-nums font-extrabold leading-tight mt-0.5">
+                                 {d.day}
+                               </div>
+                               {(d.isTuesday || d.hasScheduledLive) && (
+@@ -2053,7 +2037,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                                     <div className="font-semibold text-white truncate">
+                                       {absence.reason}
+                                     </div>
+-                                    <div className="text-xs text-slate-300 mt-0.5 font-mono">
++                                    <div className="text-xs text-slate-300 mt-0.5 tabular-nums">
+                                       {formatShortDDMM(absence.startDate)} →{' '}
+                                       {formatShortDDMM(absence.endDate)} · {totalDays}{' '}
+                                       {totalDays === 1 ? 'día' : 'días'}
+@@ -2101,7 +2085,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                                   setInspectedDate((prev) => (prev === d.date ? null : d.date))
+                                 }
+                                 title={`Martes ${formatShortDDMM(d.date)}: ${condAvail}/${totalActiveConductors} conductores disponibles`}
+-                                className={`py-2 text-center font-mono font-black text-xs cursor-pointer border-r border-slate-200/80 dark:border-slate-700/80 ${colorCls} ${
++                                className={`py-2 text-center tabular-nums font-black text-xs cursor-pointer border-r border-slate-200/80 dark:border-slate-700/80 ${colorCls} ${
+                                   d.isToday ? 'border-x-2 border-x-emerald-500' : ''
+                                 }`}
+                               >
+@@ -2121,7 +2105,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                                 setInspectedDate((prev) => (prev === d.date ? null : d.date))
+                               }
+                               title={`${availCount}/${planningMembers.length} disponibles el ${formatEpisodeDate(d.date)}`}
+-                              className={`py-2 text-center font-mono font-bold text-xs text-slate-600 dark:text-slate-300 cursor-pointer border-r border-slate-100/80 dark:border-slate-800/80 ${
++                              className={`py-2 text-center tabular-nums font-bold text-xs text-slate-600 dark:text-slate-300 cursor-pointer border-r border-slate-100/80 dark:border-slate-800/80 ${
+                                 d.isToday ? 'border-x-2 border-x-emerald-500 bg-emerald-500/10' : ''
+                               }`}
+                             >
+@@ -2149,7 +2133,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+               <button
+                 type="button"
+                 onClick={() => setShowPastInList((v) => !v)}
+-                className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer hover:bg-slate-200 dark:hover:bg-slate-700 transition"
++                className="px-3.5 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer hover:bg-slate-200 dark:hover:bg-slate-700 transition"
+               >
+                 {showPastInList ? (
+                   <>
+@@ -2183,7 +2167,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                 <button
+                   type="button"
+                   onClick={() => openNewAbsenceModal()}
+-                  className="px-4 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 border border-amber-500/35 text-xs font-bold transition cursor-pointer"
++                  className="px-4 py-2 rounded-full bg-bamba-blue hover:bg-bamba-blue-deep text-white text-xs font-bold transition cursor-pointer"
+                 >
+                   + Cargar ausencia
+                 </button>
+@@ -2243,18 +2227,24 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                 return (
+                   <div
+                     key={abs.id}
+-                    className={`p-4 rounded-2xl ${cardCls} border transition flex flex-col justify-between space-y-3 ${
++                    className={`relative overflow-hidden p-4 pl-5 rounded-3xl ${cardCls} transition flex flex-col justify-between space-y-3 ${
+                       isCurrentlyActive
+-                        ? 'border-amber-500 shadow-md ring-1 ring-amber-500/30'
++                        ? 'shadow-md ring-1 ring-amber-500/40'
+                         : isPast
+-                        ? 'opacity-65 border-slate-200 dark:border-slate-800'
+-                        : 'border-slate-200 dark:border-slate-800 hover:border-slate-400'
++                        ? 'opacity-65'
++                        : 'hover:shadow-md'
+                     }`}
+                   >
++                    <span
++                      aria-hidden
++                      className={`absolute left-0 inset-y-0 w-1 ${
++                        isCurrentlyActive ? 'bg-amber-500' : isPast ? 'bg-slate-300 dark:bg-slate-700' : 'bg-bamba-blue'
++                      }`}
++                    />
+                     <div className="space-y-2.5">
+                       <div className="flex items-start justify-between gap-2">
+                         <div className="flex items-center gap-2.5 min-w-0">
+-                          <div className="w-9 h-9 rounded-xl bg-bamba-blue text-white flex items-center justify-center font-bold text-xs shrink-0 overflow-hidden shadow-xs">
++                          <div className="w-10 h-10 rounded-full bg-bamba-blue text-white flex items-center justify-center font-bold text-xs shrink-0 overflow-hidden shadow-xs">
+                             {member?.avatarUrl ? (
+                               <img
+                                 src={member.avatarUrl}
+@@ -2308,13 +2298,13 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                         </div>
+                       </div>
+ 
+-                      <div className={`p-3 rounded-xl ${mutedBox} space-y-1.5 text-xs`}>
++                      <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 space-y-1.5 text-xs">
+                         <div className="flex items-center justify-between gap-2">
+                           <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                             <Plane className="w-3.5 h-3.5 text-bamba-yellow" />
+                             <span>{abs.reason}</span>
+                           </span>
+-                          <span className="text-xs font-mono font-bold text-slate-600 dark:text-slate-300">
++                          <span className="text-xs tabular-nums font-bold text-slate-600 dark:text-slate-300">
+                             {totalDays} {totalDays === 1 ? 'día' : 'días'}
+                           </span>
+                         </div>
+@@ -2369,21 +2359,19 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+       {showModal && (
+         <div className="mobile-fullscreen fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
+           <div
+-            className={`w-full max-w-lg p-5 sm:p-6 rounded-3xl ${cardCls} shadow-2xl border border-slate-300 dark:border-slate-700/80 space-y-4 max-h-[92vh] overflow-y-auto`}
++            className={`w-full max-w-lg p-5 sm:p-6 rounded-[2rem] ${cardCls} shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto`}
+           >
+             <div className="flex items-start justify-between gap-3 pb-2 border-b border-slate-100 dark:border-slate-800">
+               <div className="flex items-center gap-3">
+-                <div className="w-10 h-10 rounded-2xl bg-amber-500/12 text-amber-600 dark:text-amber-400 border border-amber-500/25 flex items-center justify-center shadow-xs">
+-                  <Plane className="w-5 h-5 text-bamba-yellow" />
++                <div className="w-11 h-11 rounded-2xl bg-[radial-gradient(120%_90%_at_100%_0%,#2D5096_0%,#16295A_60%,#0A0F1D_100%)] text-bamba-yellow flex items-center justify-center shadow-md">
++                  <Plane className="w-5 h-5" />
+                 </div>
+                 <div>
+                   <h3 className="font-bold text-base sm:text-lg text-slate-900 dark:text-white">
+-                    {editingAbsence
+-                      ? 'Editar Viaje / Vacaciones'
+-                      : 'Cargar Ausencia / Vacaciones'}
++                    {editingAbsence ? 'Editar viaje o ausencia' : 'Cargar viaje o ausencia'}
+                   </h3>
+                   <p className={`text-xs ${subText} mt-0.5`}>
+-                    Se reflejará en el resumen de martes y bloqueará la asignación en esas fechas.
++                    Aparece en el resumen de martes y evita que te asignen esos días.
+                   </p>
+                 </div>
+               </div>
+@@ -2461,7 +2449,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                       setStartDate(e.target.value);
+                       if (endDate && e.target.value > endDate) setEndDate(e.target.value);
+                     }}
+-                    className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-mono font-semibold ${mutedBox}`}
++                    className={`w-full px-3.5 py-2.5 rounded-xl text-xs tabular-nums font-semibold ${mutedBox}`}
+                   />
+                 </div>
+ 
+@@ -2476,7 +2464,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                     min={startDate}
+                     value={endDate}
+                     onChange={(e) => setEndDate(e.target.value)}
+-                    className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-mono font-semibold ${mutedBox}`}
++                    className={`w-full px-3.5 py-2.5 rounded-xl text-xs tabular-nums font-semibold ${mutedBox}`}
+                   />
+                 </div>
+               </div>
+@@ -2508,7 +2496,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                       type="button"
+                       key={preset}
+                       onClick={() => setReason(preset)}
+-                      className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 transition cursor-pointer"
++                      className="px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 transition cursor-pointer"
+                     >
+                       {preset}
+                     </button>
+@@ -2560,14 +2548,14 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                     setShowModal(false);
+                     setEditingAbsence(null);
+                   }}
+-                  className={`px-4 py-2 rounded-xl ${mutedBox} text-xs font-bold text-slate-700 dark:text-slate-200 transition cursor-pointer`}
++                  className="px-4 py-2.5 rounded-full bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 transition cursor-pointer"
+                 >
+                   Cancelar
+                 </button>
+                 <button
+                   type="submit"
+                   disabled={isSaving}
+-                  className="px-5 py-2 rounded-xl bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-slate-950 font-black text-xs transition cursor-pointer flex items-center gap-1.5 shadow-xs disabled:opacity-50"
++                  className="px-5 py-2.5 rounded-full bg-bamba-blue hover:bg-bamba-blue-deep text-white font-bold text-xs transition cursor-pointer flex items-center gap-1.5 shadow-sm shadow-bamba-blue/30 disabled:opacity-50"
+                 >
+                   <Plane className="w-4 h-4" />
+                   <span>
+@@ -2575,7 +2563,7 @@ export const AbsencesManager: React.FC<AbsencesManagerProps> = ({
+                       ? 'Guardando...'
+                       : editingAbsence
+                       ? 'Guardar Cambios'
+-                      : 'Guardar Ausencia'}
++                      : 'Guardar'}
+                   </span>
+                 </button>
+               </div>
+diff --git a/src/components/ClipsBoard.tsx b/src/components/ClipsBoard.tsx
+new file mode 100644
+index 0000000..cef73e2
+--- /dev/null
++++ b/src/components/ClipsBoard.tsx
+@@ -0,0 +1,338 @@
++import React from 'react';
++import {
++  ArrowRight,
++  CalendarClock,
++  Copy,
++  Edit3,
++  FolderOpen,
++  Play,
++  Quote,
++  Scissors,
++  StickyNote,
++  Youtube
++} from 'lucide-react';
++import type { ClipContentType, ClipStatus, SocialClip } from '../types';
++
++/**
++ * Tablero de edición: los clips cargados por la CM agrupados por estado,
++ * pensado para que el editor vea de un vistazo qué cortar, qué está editando,
++ * qué entregó y cuándo sale cada pieza.
++ */
++
++const COLUMNS: {
++  status: ClipStatus;
++  title: string;
++  hint: string;
++  dot: string;
++  stripe: string;
++}[] = [
++  { status: 'pending_cut', title: 'Por cortar', hint: 'Cargados por la CM', dot: 'bg-amber-500', stripe: 'bg-amber-500' },
++  { status: 'editing', title: 'En edición', hint: 'Lo que estás editando', dot: 'bg-sky-500', stripe: 'bg-sky-500' },
++  { status: 'ready_to_publish', title: 'Listos', hint: 'Entregados, esperan salir', dot: 'bg-emerald-500', stripe: 'bg-emerald-500' },
++  { status: 'published', title: 'Publicados', hint: 'Ya salieron', dot: 'bg-purple-500', stripe: 'bg-purple-500' }
++];
++
++const FORMAT_LABEL: Record<ClipContentType, string> = {
++  reel_short: 'Reel',
++  tiktok: 'TikTok',
++  youtube_clip: 'Clip YouTube',
++  story: 'Story',
++  post_live_vod: 'Post-vivo'
++};
++
++const NEXT_STEP: Partial<Record<ClipStatus, { next: ClipStatus; label: string; cls: string }>> = {
++  pending_cut: {
++    next: 'editing',
++    label: 'Empezar',
++    cls: 'bg-bamba-blue hover:bg-bamba-blue-deep text-white shadow-sm shadow-bamba-blue/25'
++  },
++  editing: {
++    next: 'ready_to_publish',
++    label: 'Listo',
++    cls: 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm shadow-emerald-600/25'
++  },
++  ready_to_publish: {
++    next: 'published',
++    label: 'Publicado',
++    cls: 'bg-purple-500/12 hover:bg-purple-500/20 text-purple-800 dark:text-purple-300'
++  }
++};
++
++const cleanHook = (hook?: string): string => {
++  const cleaned = String(hook || '')
++    .trim()
++    .replace(/^["'“”]+|["'“”]+$/g, '')
++    .trim();
++  if (!cleaned || ['-', '—', '–'].includes(cleaned) || cleaned.toLowerCase() === 'sin gancho') return '';
++  return cleaned;
++};
++
++const WEEKDAYS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
++
++export interface PublishInfo {
++  /** Orden: fecha y hora como número, Infinity si no hay fecha. */
++  sortKey: number;
++  /** Texto corto, ej. "jue 25/12 · 21:00" o el texto libre de la CM. */
++  label: string;
++  /** Días desde hoy (negativo = ya pasó). null si no hay fecha. */
++  daysFromToday: number | null;
++}
++
++export const getPublishInfo = (raw: string | undefined, todayStr: string): PublishInfo => {
++  const text = String(raw || '').trim();
++  if (!text) return { sortKey: Infinity, label: '', daysFromToday: null };
++  const m = text.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?/);
++  if (!m) return { sortKey: 1e15, label: text, daysFromToday: null };
++  const [, y, mo, d, hh, mm] = m;
++  const date = new Date(Number(y), Number(mo) - 1, Number(d));
++  const [ty, tm, td] = todayStr.split('-').map(Number);
++  const today = new Date(ty, (tm || 1) - 1, td || 1);
++  const days = Math.round((date.getTime() - today.getTime()) / 86400000);
++  const time = hh ? `${hh.padStart(2, '0')}:${mm}` : '';
++  return {
++    sortKey: date.getTime() + (hh ? Number(hh) * 3600000 + Number(mm) * 60000 : 0),
++    label: `${WEEKDAYS[date.getDay()]} ${d}/${mo}${time ? ` · ${time}` : ''}`,
++    daysFromToday: days
++  };
++};
++
++const dueChip = (info: PublishInfo, status: ClipStatus): { text: string; cls: string } | null => {
++  if (status === 'published') return null;
++  if (info.daysFromToday === null) return null;
++  const d = info.daysFromToday;
++  if (d < 0) return { text: d === -1 ? 'Atrasado 1 día' : `Atrasado ${-d} días`, cls: 'bg-rose-500/12 text-rose-700 dark:text-rose-300' };
++  if (d === 0) return { text: 'Sale hoy', cls: 'bg-rose-500/12 text-rose-700 dark:text-rose-300' };
++  if (d === 1) return { text: 'Sale mañana', cls: 'bg-amber-500/15 text-amber-800 dark:text-amber-300' };
++  if (d <= 3) return { text: `Sale en ${d} días`, cls: 'bg-amber-500/15 text-amber-800 dark:text-amber-300' };
++  return { text: `Sale en ${d} días`, cls: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300' };
++};
++
++export interface ClipsBoardProps {
++  clips: SocialClip[];
++  todayStr: string;
++  cardCls: string;
++  subText: string;
++  canEdit: boolean;
++  calculateDurationStr: (start?: string, end?: string) => string;
++  formatClipTime: (t?: string) => string;
++  resolveClipDate: (clip: SocialClip) => string;
++  onAdvance: (clipId: string, next: ClipStatus) => void;
++  onEdit: (clip: SocialClip) => void;
++  onCopy: (clip: SocialClip) => void;
++}
++
++export const ClipsBoard: React.FC<ClipsBoardProps> = ({
++  clips,
++  todayStr,
++  cardCls,
++  subText,
++  canEdit,
++  calculateDurationStr,
++  formatClipTime,
++  resolveClipDate,
++  onAdvance,
++  onEdit,
++  onCopy
++}) => {
++  const [showAllPublished, setShowAllPublished] = React.useState(false);
++
++  const grouped = React.useMemo(() => {
++    const map: Record<ClipStatus, { clip: SocialClip; info: PublishInfo }[]> = {
++      pending_cut: [],
++      editing: [],
++      ready_to_publish: [],
++      published: []
++    };
++    clips.forEach((clip) => {
++      const bucket = map[clip.status] || map.pending_cut;
++      bucket.push({ clip, info: getPublishInfo(clip.scheduledPublishDate, todayStr) });
++    });
++    (Object.keys(map) as ClipStatus[]).forEach((k) => {
++      map[k].sort((a, b) =>
++        k === 'published' ? b.info.sortKey - a.info.sortKey : a.info.sortKey - b.info.sortKey
++      );
++    });
++    return map;
++  }, [clips, todayStr]);
++
++  return (
++    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 items-start">
++      {COLUMNS.map((col) => {
++        const items = grouped[col.status];
++        const visible =
++          col.status === 'published' && !showAllPublished ? items.slice(0, 4) : items;
++        return (
++          <section
++            key={col.status}
++            aria-label={col.title}
++            className="rounded-3xl bg-slate-100/70 dark:bg-slate-900/50 ring-1 ring-slate-200/70 dark:ring-slate-800 p-2.5 space-y-2.5"
++          >
++            <header className="px-2 pt-1.5 pb-0.5 flex items-center justify-between gap-2">
++              <div className="min-w-0">
++                <div className="flex items-center gap-2">
++                  <span className={`w-2 h-2 rounded-full ${col.dot}`} />
++                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">{col.title}</h3>
++                  <span className="px-2 py-0.5 rounded-full bg-white dark:bg-slate-800 text-xs font-bold tabular-nums text-slate-700 dark:text-slate-200 shadow-2xs">
++                    {items.length}
++                  </span>
++                </div>
++                <p className={`text-xs ${subText} mt-0.5 pl-4`}>{col.hint}</p>
++              </div>
++            </header>
++
++            {items.length === 0 && (
++              <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 px-3 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
++                {col.status === 'pending_cut' ? 'No hay nada pendiente de cortar 🙌' : 'Nada por acá'}
++              </div>
++            )}
++
++            {visible.map(({ clip, info }) => {
++              const hook = cleanHook(clip.hook);
++              const duration = calculateDurationStr(clip.startTime, clip.endTime);
++              const hasRange = !!(clip.startTime?.trim() && clip.endTime?.trim());
++              const due = dueChip(info, clip.status);
++              const step = NEXT_STEP[clip.status];
++              const liveDate = resolveClipDate(clip);
++              const notes = String(clip.joacoInstructions || '').trim();
++              const isPublished = clip.status === 'published';
++              return (
++                <article
++                  key={clip.id}
++                  className={`relative overflow-hidden rounded-2xl ${cardCls} p-3.5 pl-4 space-y-2.5 shadow-xs hover:shadow-md transition ${
++                    isPublished ? 'opacity-80' : ''
++                  }`}
++                >
++                  <span aria-hidden className={`absolute left-0 inset-y-0 w-1 ${col.stripe}`} />
++
++                  <div className="flex items-center justify-between gap-2">
++                    <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200">
++                      {FORMAT_LABEL[clip.contentType] || 'Clip'}
++                    </span>
++                    {due ? (
++                      <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${due.cls}`}>{due.text}</span>
++                    ) : null}
++                  </div>
++
++                  <div>
++                    <h4 className="text-sm font-extrabold leading-snug text-slate-900 dark:text-white">
++                      {clip.proposedTitle || 'Sin título'}
++                    </h4>
++                    <p className={`text-xs ${subText} mt-0.5 truncate`}>
++                      {clip.programTitle}
++                      {liveDate ? ` · vivo ${liveDate.slice(8, 10)}/${liveDate.slice(5, 7)}` : ''}
++                    </p>
++                  </div>
++
++                  {hasRange && (
++                    <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60">
++                      <Scissors className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
++                      <span className="text-sm font-extrabold tabular-nums text-slate-900 dark:text-white">
++                        {formatClipTime(clip.startTime)}
++                        <span className="mx-1 text-slate-400">→</span>
++                        {formatClipTime(clip.endTime)}
++                      </span>
++                      {duration && (
++                        <span className={`text-xs ${subText} ml-auto whitespace-nowrap`}>{duration}</span>
++                      )}
++                    </div>
++                  )}
++
++                  {hook && (
++                    <div className="flex items-start gap-1.5 text-xs">
++                      <Quote className="w-3.5 h-3.5 text-bamba-yellow shrink-0 mt-0.5" />
++                      <span className="italic text-slate-700 dark:text-slate-200">{hook}</span>
++                    </div>
++                  )}
++
++                  {notes && !isPublished && (
++                    <div className="flex items-start gap-1.5 px-2.5 py-2 rounded-xl bg-amber-500/[0.08] text-xs text-amber-950 dark:text-amber-200">
++                      <StickyNote className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
++                      <span className="line-clamp-3">{notes}</span>
++                    </div>
++                  )}
++
++                  <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
++                    <CalendarClock className="w-3.5 h-3.5 shrink-0" />
++                    {info.label ? (
++                      <span className="font-semibold">Sale {info.label}</span>
++                    ) : (
++                      <span className="italic">Salida sin programar</span>
++                    )}
++                  </div>
++
++                  <div className="flex items-center gap-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-800">
++                    {clip.youtubeUrl && (
++                      <a
++                        href={clip.youtubeUrl}
++                        target="_blank"
++                        rel="noopener noreferrer"
++                        title="Abrir el vivo en YouTube"
++                        aria-label="Abrir el vivo en YouTube"
++                        className="p-2 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition"
++                      >
++                        <Youtube className="w-3.5 h-3.5" />
++                      </a>
++                    )}
++                    {clip.driveUrl && (
++                      <a
++                        href={clip.driveUrl}
++                        target="_blank"
++                        rel="noopener noreferrer"
++                        title="Abrir material en Drive"
++                        aria-label="Abrir material en Drive"
++                        className="p-2 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
++                      >
++                        <FolderOpen className="w-3.5 h-3.5" />
++                      </a>
++                    )}
++                    <button
++                      type="button"
++                      onClick={() => onCopy(clip)}
++                      title="Copiar título, copy y hashtags"
++                      aria-label="Copiar título, copy y hashtags"
++                      className="p-2 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer"
++                    >
++                      <Copy className="w-3.5 h-3.5" />
++                    </button>
++                    {canEdit && (
++                      <button
++                        type="button"
++                        onClick={() => onEdit(clip)}
++                        title="Ver ficha completa"
++                        aria-label="Ver ficha completa"
++                        className="p-2 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer"
++                      >
++                        <Edit3 className="w-3.5 h-3.5" />
++                      </button>
++                    )}
++                    {step && (
++                      <button
++                        type="button"
++                        onClick={() => onAdvance(clip.id, step.next)}
++                        className={`ml-auto px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap inline-flex items-center gap-1 cursor-pointer transition active:scale-95 ${step.cls}`}
++                      >
++                        {clip.status === 'pending_cut' && <Play className="w-3 h-3" />}
++                        {step.label}
++                        {clip.status !== 'pending_cut' && <ArrowRight className="w-3 h-3" />}
++                      </button>
++                    )}
++                  </div>
++                </article>
++              );
++            })}
++
++            {col.status === 'published' && items.length > 4 && (
++              <button
++                type="button"
++                onClick={() => setShowAllPublished((v) => !v)}
++                className="w-full py-2 rounded-full text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 transition cursor-pointer"
++              >
++                {showAllPublished ? 'Ver menos' : `Ver los ${items.length}`}
++              </button>
++            )}
++          </section>
++        );
++      })}
++    </div>
++  );
++};
+diff --git a/src/components/views/SocialView.tsx b/src/components/views/SocialView.tsx
+index 5c735da..ddd8c7f 100644
+--- a/src/components/views/SocialView.tsx
++++ b/src/components/views/SocialView.tsx
+@@ -1,6 +1,7 @@
+ // @ts-nocheck
+ import React from 'react';
+ import { EmptyState } from '../EmptyState';
++import { ClipsBoard } from '../ClipsBoard';
+ import {
+   ArrowRight,
+   Calendar,
+@@ -14,6 +15,7 @@ import {
+   ExternalLink,
+   Film,
+   FolderOpen,
++  Columns3,
+   LayoutGrid,
+   Plus,
+   Radio,
+@@ -93,6 +95,15 @@ export const SocialView: React.FC<SocialViewProps> = ({ ctx }) => {
+   } = ctx;
+ 
+   const effectiveTodayStr = todayStr || getTodayDateString();
++
++  // El editor arranca en el tablero de edición (una vez por sesión de la vista).
++  const editorBoardAppliedRef = React.useRef(false);
++  React.useEffect(() => {
++    if (effectiveRole === 'editor' && !editorBoardAppliedRef.current) {
++      editorBoardAppliedRef.current = true;
++      setClipsViewMode('board');
++    }
++  }, [effectiveRole, setClipsViewMode]);
+   const todayCmSchedule = CAMI_WEEKLY_SCHEDULE[getDayOfWeekFromDate(effectiveTodayStr)];
+ 
+   const hasRealHook = (hook?: string): boolean => {
+@@ -552,8 +563,21 @@ export const SocialView: React.FC<SocialViewProps> = ({ ctx }) => {
+ 
+                     {/* Vistas y Exportación */}
+                     <div className="flex items-center gap-2">
+-                      {/* Selector de Vista (Lista / Fichas) */}
++                      {/* Selector de Vista (Tablero / Lista / Fichas) */}
+                       <div className="flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-900/60 border border-slate-200/60 dark:border-slate-800 shrink-0">
++                        <button
++                          type="button"
++                          onClick={() => setClipsViewMode('board')}
++                          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition flex items-center gap-1.5 ${
++                            clipsViewMode === 'board'
++                              ? 'bg-white dark:bg-slate-800 text-bamba-blue dark:text-bamba-yellow shadow-xs'
++                              : `${subText} hover:text-slate-700`
++                          }`}
++                          title="Tablero de edición por estado"
++                        >
++                          <Columns3 className="w-3.5 h-3.5" />
++                          <span className="text-xs font-bold">Tablero</span>
++                        </button>
+                         <button
+                           type="button"
+                           onClick={() => setClipsViewMode('list')}
+@@ -731,6 +755,20 @@ export const SocialView: React.FC<SocialViewProps> = ({ ctx }) => {
+                       </button>
+                     }
+                   />
++                ) : clipsViewMode === 'board' ? (
++                  <ClipsBoard
++                    clips={filteredClips}
++                    todayStr={effectiveTodayStr}
++                    cardCls={cardCls}
++                    subText={subText}
++                    canEdit
++                    calculateDurationStr={calculateDurationStr}
++                    formatClipTime={formatClipTime}
++                    resolveClipDate={resolveClipDate}
++                    onAdvance={(id, next) => handleChangeClipStatus(id, next)}
++                    onEdit={(clip) => openEditClipModal(clip)}
++                    onCopy={(clip) => copyClipPost(clip)}
++                  />
+                 ) : clipsViewMode === 'list' ? (
+                   /* VISTA A: TABLA / LISTA ORDENADA EJECUTIVA */
+                   <div className={`rounded-2xl ${cardCls} border border-slate-200/80 dark:border-slate-800 overflow-hidden shadow-xs`}>
+@@ -907,7 +945,7 @@ export const SocialView: React.FC<SocialViewProps> = ({ ctx }) => {
+                                       {hasRealHook(clip.hook) && (
+                                         <div className="text-xs text-slate-600 dark:text-slate-400 leading-snug line-clamp-2">
+                                           <span className="font-semibold text-amber-700 dark:text-amber-400 mr-1">Gancho:</span>
+-                                          <span className="italic text-slate-800 dark:text-slate-200">&ldquo;{clip.hook}&rdquo;</span>
++                                          <span className="italic text-slate-800 dark:text-slate-200">&ldquo;{String(clip.hook).trim().replace(/^["'“”]+|["'“”]+$/g, '')}&rdquo;</span>
+                                         </div>
+                                       )}
+                                     </div>
+@@ -1056,7 +1094,7 @@ export const SocialView: React.FC<SocialViewProps> = ({ ctx }) => {
+                                           {hasRealHook(clip.hook) && (
+                                             <div className="p-2.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-800/40">
+                                               <span className="font-bold text-amber-800 dark:text-amber-300 text-xs block mb-0.5">🪝 Gancho completo:</span>
+-                                              <p className="text-slate-800 dark:text-slate-200 text-xs italic whitespace-pre-wrap leading-relaxed">&ldquo;{clip.hook}&rdquo;</p>
++                                              <p className="text-slate-800 dark:text-slate-200 text-xs italic whitespace-pre-wrap leading-relaxed">&ldquo;{String(clip.hook).trim().replace(/^["'“”]+|["'“”]+$/g, '')}&rdquo;</p>
+                                             </div>
+                                           )}
+ 
+@@ -1282,7 +1320,7 @@ export const SocialView: React.FC<SocialViewProps> = ({ ctx }) => {
+                               )}
+                               {hasRealHook(clip.hook) && (
+                                 <p className="text-xs text-amber-800 dark:text-amber-300 italic">
+-                                  <span className="font-semibold not-italic mr-1">Gancho:</span>&ldquo;{clip.hook}&rdquo;
++                                  <span className="font-semibold not-italic mr-1">Gancho:</span>&ldquo;{String(clip.hook).trim().replace(/^["'“”]+|["'“”]+$/g, '')}&rdquo;
+                                 </p>
+                               )}
+                             </div>
+-- 
+2.43.0
+
