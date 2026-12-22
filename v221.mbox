@@ -1,0 +1,73 @@
+From 62835c567ab20c129ad29cf15a42048317b981f7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 12:03:08 +0000
+Subject: [PATCH 1/2] fix: la precarga de la agenda Dic-Ene ya no corre sola y
+ no pisa los programas guardados
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0185UQBnsRmVc1PK5YDazNES
+---
+ src/App.tsx | 17 +++--------------
+ 1 file changed, 3 insertions(+), 14 deletions(-)
+
+diff --git a/src/App.tsx b/src/App.tsx
+index 4a2934e..48a82a1 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -1863,20 +1863,9 @@ export function App() {
+     }
+   };
+ 
+-  useEffect(() => {
+-    if (!isSuperAdmin || !episodesCloudLoaded || team.length === 0 || holidaySeedRanRef.current) {
+-      return;
+-    }
+-    if (!needsHolidaySeed(episodes)) {
+-      try {
+-        window.localStorage?.setItem(HOLIDAY_SEED_STORAGE_KEY, 'done');
+-      } catch {}
+-      holidaySeedRanRef.current = true;
+-      return;
+-    }
+-    holidaySeedRanRef.current = true;
+-    void handleSeedHolidayAgenda({ silent: true });
+-  }, [isSuperAdmin, episodesCloudLoaded, team.length, episodes]);
++  // La precarga de la agenda Dic 2026 – Ene 2027 ya no corre sola al abrir la app:
++  // reescribía título, mesa y asistentes de los martes de esas fechas y podía pisar
++  // lo que el equipo había guardado. Queda solo el botón manual en Admin.
+ 
+   const [isBackingUpCloud, setIsBackingUpCloud] = useState<boolean>(false);
+   const handleManualFullCloudBackup = async () => {
+-- 
+2.43.0
+
+
+From 67eb3a802eb04659979598e08e95ff1990dbf231 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 12:17:42 +0000
+Subject: [PATCH 2/2] =?UTF-8?q?v221:=20arreglo=20de=20persistencia=20de=20?=
+ =?UTF-8?q?programas=20(sin=20precarga=20autom=C3=A1tica)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0185UQBnsRmVc1PK5YDazNES
+---
+ public/sw.js | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/public/sw.js b/public/sw.js
+index f977b50..8897b17 100644
+--- a/public/sw.js
++++ b/public/sw.js
+@@ -1,5 +1,5 @@
+ // Bamba Streaming - Official Service Worker for Web Push & PWA Notifications
+-const CACHE_NAME = 'bamba-sw-v220';
++const CACHE_NAME = 'bamba-sw-v221';
+ 
+ // Esperamos confirmación explícita del usuario (SKIP_WAITING) antes de activar
+ // una nueva versión cuando ya hay un SW activo controlando la app.
+-- 
+2.43.0
+
